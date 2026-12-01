@@ -303,6 +303,25 @@ class HW4Grader(AssignmentGrader):
             ctx.cache["hw4_outputs"] = cached
         return cached
 
+    def execution_counts(self, ctx: GradingContext) -> dict[int, int | None]:
+        """Each non-empty code cell's saved execution count, by code-cell number."""
+        cached = ctx.cache.get("hw4_execution_counts")
+        if cached is None:
+            cached = {}
+            try:
+                notebook = nbformat.read(str(ctx.analysis.path), as_version=4)
+            except Exception:
+                notebook = None
+            number = 0
+            for cell in (notebook.cells if notebook is not None else []):
+                if cell.get("cell_type") != "code":
+                    continue
+                number += 1
+                if (cell.get("source") or "").strip():
+                    cached[number] = cell.get("execution_count")
+            ctx.cache["hw4_execution_counts"] = cached
+        return cached
+
     def answer_cell(self, ctx: GradingContext, number: int):
         for cell in self.answers(ctx).cells:
             if cell.code_cell == number:
@@ -419,8 +438,15 @@ class HW4Grader(AssignmentGrader):
             return self.result(item, 0.0, STATUS_NOT_FOUND, 1.0,
                                "The notebook contains no code cells.", {"n_code_cells": 0})
 
-        ran = sum(1 for cell in answers.cells if cell.has_output and not cell.errored)
         errors = answers.error_cells
+        ran = sum(1 for cell in answers.cells if cell.has_output and not cell.errored)
+        # A cell that ends in an assignment prints nothing when it runs; its
+        # execution count is the record that it ran. Counts only when the run
+        # numbered every cell, so a half-run notebook is not mistaken for a full one.
+        counted = self.execution_counts(ctx)
+        failed = {cell.code_cell for cell in errors}
+        if counted and all(n is not None for n in counted.values()):
+            ran = max(ran, sum(1 for number in counted if number not in failed))
         deductions: list[tuple[float, str]] = []
         if not ran and not errors:
             deductions.append((float(config.get("no_outputs_penalty", 7)),

@@ -105,13 +105,17 @@ rubric:
           any: ['(?i)cenpy', 'APIConnection\(', 'products\.ACS\(', '(?i)api\.census\.gov', '\bCensus\(']
           points: 5
         - label: the median household income variable (B19013_001E) is requested
-          any: ['B19013_001']
+          # B19013_E001 is the same estimate as named in the ACS summary file.
+          any: ['B19013_001', 'B19013_E001']
           points: 5
         - label: the 2021 ACS 5-year data set is used
           any: ['2021']
           points: 2
         - label: income is requested by tract for a county
-          all: ['(?i)tract', '(?i)county|for_geo|within|\b101\b']
+          any:
+            - ['(?i)tract', '(?i)county|for_geo|within|\b101\b']
+            # Summary-file GEO_IDs: summary level 140 (tract) + state and county.
+            - '1400000US\d{5}'
           points: 3
         - label: tracts with the negative placeholder value are removed
           # Only forms that *exclude* the negative rows. A bare `< 0` keeps
@@ -124,15 +128,23 @@ rubric:
             - '~[^\n]*(?:<\s*0\b|==\s*-\s*666666666)'
             - 'drop\([^\n]*(?:<\s*0\b|666666666)'
             - 'replace\([^)]*666666666[\s\S]*dropna\('
+            - '\.(?:ge|gt)\(\s*0\b'
+            - '\.(?:ge|gt)\(\s*-\s*\d'
+          # Done later instead — in 1.2's cell, or on the data before the 1.6
+          # plot — it still removes them; only lines that name the income count.
+          elsewhere_any:
+            - '(?i)(?:income|B19013)[^\n]*(?:>\s*=?\s*0\b|\.(?:ge|gt)\(\s*0\b|!=\s*-\s*666666666)'
           points: 3
         - label: the income column is given a meaningful name
-          any: ['rename\(', '\.columns\s*=']
+          # Or a new column with a name that says income, assigned from the code.
+          any: ['rename\(', '\.columns\s*=', '\[\s*["''](?i:\w*income\w*)["'']\s*\]\s*=(?!=)', '(?i)assign\(\s*\w*income\w*\s*=']
+          elsewhere_any: ['(?i)rename\([^\n]*B19013']
           points: 2
       # Philadelphia (state 42, county 101) had 408 tracts in the 2021 ACS; a
       # few have no households. Corroboration only, and only for Philadelphia —
       # the template lets students pick their county.
       tract_count_range: [350, 420]
-      philadelphia_patterns: ['(?i)philadelphia', '\b101\b']
+      philadelphia_patterns: ['(?i)philadelphia', '\b101\b', '\b42101']
 
   - id: census_tracts
     name: "1.2 Census tracts from pygris, merged with income"
@@ -145,10 +157,16 @@ rubric:
       section: "1.2"
       requirements:
         - label: the tract boundaries are downloaded with pygris
-          any: ['\btracts\(']
+          # Also under an alias: `from pygris import tracts as download_tracts`.
+          any: ['tracts\(']
           points: 6
         - label: the tracts are requested for a state and county
-          any: ['tracts\([^)]*(?:county|state|["''](?:PA|42|101|Philadelphia)["''])']
+          # Or a state file cut down to the county afterwards, by COUNTYFP or
+          # the GEOID's state+county prefix; or block groups asked for that way.
+          any:
+            - '(?:tracts|block_groups)\([^)]*(?:county|state|["''](?:PA|42|101|Philadelphia)["''])'
+            - 'COUNTYFP["'']\s*\]\s*==|COUNTYFP\s*=='
+            - 'startswith\(\s*["'']42101'
           points: 3
         - label: the tracts are merged with the income data
           any: ['\.merge\(', '\bmerge\(', '\.join\(']
@@ -206,6 +224,8 @@ rubric:
           points: 9
         - label: both frames are brought to the same CRS
           any: ['to_crs\(', '\.crs\b', 'set_crs\(']
+          # Reprojected at the end of 1.3, ready for the join.
+          earlier_any: ['to_crs\(']
           points: 6
 
   - id: income_merge
@@ -217,6 +237,13 @@ rubric:
       A spatial join with tracts that already carry income counts too.
     config:
       section: "1.5"
+      # The rubric's "a spatial join with tracts that already carry income":
+      # 1.5 left empty because 1.4 joined to the tracts 1.2 merged income into.
+      joined_in_section: "1.4"
+      joined_requires:
+        join: 'sjoin\('
+        income_merged_in: "1.2"
+        merge: '\.merge\(|\bmerge\(|\.join\('
       requirements:
         - label: the income data is merged onto the restaurants
           any: ['\.merge\(', '\bmerge\(', '\.join\(', 'sjoin\(']

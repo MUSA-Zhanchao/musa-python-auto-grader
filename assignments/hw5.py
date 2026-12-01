@@ -35,6 +35,7 @@ from .base import GradingContext, register
 from .hw4 import (
     CORROBORATED_CONFIDENCE,
     DOUBT_CONFIDENCE,
+    SOURCE_CONFIDENCE,
     CodeCell,
     HW4Grader,
     strip_comments,
@@ -42,10 +43,21 @@ from .hw4 import (
 
 # "### 1.3 Load the restaurants data" -> "1.3".
 SECTION_RE = re.compile(r"^\s*#{1,6}\s*(?:\*\*)?\s*(\d+\.\d+)\b", re.M)
+# The same heading with its title: ("1.3", "Load the restaurants data").
+HEADING_RE = re.compile(r"^\s*#{1,6}\s*(?:\*\*)?\s*(\d+\.\d+)\b[ \t.:)*-]*(.*)$", re.M)
+
+# A sentence of the 1.6 answer printed by code rather than typed in markdown.
+PRINTED_ANSWER_RE = re.compile(
+    r"(?i)\b(?:correlat|associat|relationship|no clear|weak|strong|moderate|trend)\w*"
+)
 
 
 def _normalise(text: str) -> str:
     return " ".join((text or "").split())
+
+
+def _title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
 
 
 @register
@@ -64,16 +76,23 @@ class HW5Grader(HW4Grader):
         if cached is not None:
             return cached
         template_lines: set[str] = set()
+        # A heading's title -> the template's number for it, so a student who
+        # renumbers ("### 1.5 Make a plot of ...", having dropped the template's
+        # 1.5) is still graded under the step the title names.
+        template_titles: dict[str, str] = {}
         template = self.template_path()
         if template is not None and template.is_file():
             try:
                 for cell in nbformat.read(str(template), as_version=4).cells:
                     if cell.get("cell_type") == "markdown":
-                        template_lines |= {
-                            _normalise(line) for line in (cell.get("source") or "").splitlines()
-                        }
+                        source = cell.get("source") or ""
+                        template_lines |= {_normalise(line) for line in source.splitlines()}
+                        for number, title in HEADING_RE.findall(source):
+                            if _title_key(title):
+                                template_titles[_title_key(title)] = number
             except Exception:
                 pass
+        renumbered: dict[str, str] = {}
         code_cells: dict[str, list[int]] = {}
         markdown: dict[str, list[str]] = {}
         try:
@@ -86,9 +105,12 @@ class HW5Grader(HW4Grader):
         for cell in cells:
             source = cell.get("source") or ""
             if cell.get("cell_type") == "markdown":
-                headings = SECTION_RE.findall(source)
+                headings = HEADING_RE.findall(source)
                 if headings:
-                    section = headings[-1]
+                    written, title = headings[-1]
+                    section = template_titles.get(_title_key(title), written)
+                    if section != written:
+                        renumbered[written] = section
                 own = "\n".join(
                     line for line in source.splitlines()
                     if _normalise(line) and _normalise(line) not in template_lines
@@ -100,7 +122,8 @@ class HW5Grader(HW4Grader):
                 number += 1
                 code_cells.setdefault(section, []).append(number)
         cached = {"code": code_cells, "markdown": markdown,
-                  "has_headings": any(key for key in code_cells)}
+                  "has_headings": any(key for key in code_cells),
+                  "renumbered": renumbered}
         ctx.cache["hw5_layout"] = cached
         return cached
 
@@ -131,11 +154,16 @@ class HW5Grader(HW4Grader):
         """A step graded on the code under its heading, backed by the saved run."""
         section = str(item.config.get("section", ""))
         cells, placement = self.section_cells(ctx, section)
-        deductions, met = self.run_requirements(
-            item.config.get("requirements") or [], self.code(ctx).text(cells)
-        )
+        requirements = item.config.get("requirements") or []
+        deductions, met = self.run_requirements(requirements, self.code(ctx).text(cells))
+        deductions, moved = self._found_elsewhere(ctx, requirements, deductions, cells)
+        met += moved
         confidence, note = self.run_state(ctx, cells)
-        notes = [n for n in (placement, note) if n]
+        notes = [n for n in (placement, note, self._renumber_note(ctx, section)) if n]
+        if moved:
+            notes.append(
+                "Found outside the " + section + " cells: " + "; ".join(moved) + "."
+            )
         if placement:
             confidence = min(confidence, DOUBT_CONFIDENCE)
         evidence: dict[str, Any] = {
@@ -151,6 +179,49 @@ class HW5Grader(HW4Grader):
         return self.scored(
             item, deductions, evidence, confidence,
             f"All {len(met)} parts of step {section} are in the notebook.", notes,
+        )
+
+    def _found_elsewhere(
+        self,
+        ctx: GradingContext,
+        requirements: list[dict[str, Any]],
+        deductions: list[tuple[float, str]],
+        cells: list[CodeCell],
+    ) -> tuple[list[tuple[float, str]], list[str]]:
+        """Requirements met outside the step's own cells, where the rubric allows it.
+
+        ``elsewhere_any`` searches the whole notebook and ``earlier_any`` the
+        cells before the step — for clean-up that is often done a cell early or
+        late (negatives dropped in 1.2's cell, reprojecting at the end of 1.3).
+        The patterns are narrower than the step's own, so a ``> 0`` about review
+        counts does not pass as removing the negative incomes.
+        """
+        by_label = {str(r.get("label", "requirement")): r for r in requirements}
+        all_cells = self.code(ctx).cells
+        first = min((c.number for c in cells), default=None)
+        kept: list[tuple[float, str]] = []
+        moved: list[str] = []
+        for points, label in deductions:
+            requirement = by_label.get(label) or {}
+            elsewhere = self.code(ctx).text(all_cells)
+            earlier = self.code(ctx).text(
+                [c for c in all_cells if first is not None and c.number < first]
+            )
+            if any(re.search(p, elsewhere) for p in requirement.get("elsewhere_any") or []) \
+                    or any(re.search(p, earlier) for p in requirement.get("earlier_any") or []):
+                moved.append(label)
+            else:
+                kept.append((points, label))
+        return kept, moved
+
+    def _renumber_note(self, ctx: GradingContext, section: str) -> str:
+        renumbered = self.layout(ctx).get("renumbered") or {}
+        wrong = [number for number, meant in renumbered.items() if meant == section]
+        if not wrong:
+            return ""
+        return (
+            f"The heading for this step is numbered {wrong[0]} in the notebook; it was "
+            f"graded as {section} from its title."
         )
 
     def _corroborate_count(
@@ -202,7 +273,52 @@ class HW5Grader(HW4Grader):
     # =====================================================================
     check_census_tracts = section_steps
     check_spatial_join = section_steps
-    check_income_merge = section_steps
+
+    def check_income_merge(self, ctx: GradingContext, item: RubricItem) -> RubricItemResult:
+        """1.5, or 1.4's join when that already brought the income along.
+
+        The rubric counts "a spatial join with tracts that already carry income".
+        Students who merged income onto the tracts in 1.2 and joined those
+        tracts in 1.4 often leave 1.5 empty ("done in the previous step"); that
+        is the same result, so 1.4's join is graded here instead of nothing.
+        """
+        config = item.config
+        section = str(config.get("section", "1.5"))
+        cells, placement = self.section_cells(ctx, section)
+        joined = config.get("joined_in_section")
+        needs = config.get("joined_requires") or {}
+        if cells or not placement or not joined:
+            return self.section_steps(ctx, item)
+        join_cells, _ = self.section_cells(ctx, str(joined))
+        merge_cells, _ = self.section_cells(ctx, str(needs.get("income_merged_in", "")))
+        join_text = self.code(ctx).text(join_cells)
+        merge_text = self.code(ctx).text(merge_cells)
+        if not (join_cells and merge_cells
+                and re.search(str(needs.get("join", r"sjoin\(")), join_text)
+                and re.search(str(needs.get("merge", r"merge\(")), merge_text)):
+            return self.section_steps(ctx, item)
+        deductions, met = self.run_requirements(config.get("requirements") or [], join_text)
+        note = (
+            f"There is no code under the {section} heading, but the {joined} spatial "
+            f"join used the tracts that {needs.get('income_merged_in')} merged the "
+            "income into, so the restaurants already carry it."
+        )
+        evidence = {
+            "graded_from": "the submitted notebook's code (not executed)",
+            "section": section,
+            "graded_from_section": joined,
+            "requirements_met": met,
+            "requirements_missing": [why for _, why in deductions],
+            "cells": [cell.number for cell in join_cells][:8],
+            "code": join_text[:1500],
+            "notes": [note],
+        }
+        confidence, run_note = self.run_state(ctx, join_cells)
+        return self.scored(
+            item, deductions, evidence, min(confidence, SOURCE_CONFIDENCE),
+            "The income was added to the restaurants by the spatial join.",
+            [note] + ([run_note] if run_note else []),
+        )
 
     def check_census_income(self, ctx: GradingContext, item: RubricItem) -> RubricItemResult:
         result = self.section_steps(ctx, item)
@@ -324,6 +440,8 @@ class HW5Grader(HW4Grader):
             if len(text_.split()) >= min_words and re.search(pattern, text_)
         ]
         if not written:
+            written = self._printed_answer(ctx, cells, min_words)
+        if not written:
             deductions.append((float(config.get("answer_points", 2)),
                                "a written answer on whether ratings and income are correlated"))
 
@@ -341,12 +459,44 @@ class HW5Grader(HW4Grader):
         confidence = CORROBORATED_CONFIDENCE if rendered else 0.85
         if notes:
             confidence = min(confidence, DOUBT_CONFIDENCE)
+        renumbered = self._renumber_note(ctx, section)
+        if renumbered:
+            notes.append(renumbered)
         return self.scored(
             item, deductions, evidence, confidence,
             f"The line plot of income by stars is drawn in code cell "
             f"{rendered[0] if rendered else '?'}, labelled, and the question is answered.",
             notes,
         )
+
+    def _printed_answer(
+        self, ctx: GradingContext, cells: list[CodeCell], min_words: int
+    ) -> list[str]:
+        """The answer when the student's code printed it (``print`` or Markdown).
+
+        Only printed text and rendered Markdown are read — never a table's
+        text/plain, where column names alone would pass for an answer. And it
+        must say something about the relationship, not just give the number.
+        """
+        outputs = self.raw_outputs(ctx)
+        found: list[str] = []
+        for cell in cells:
+            pieces: list[str] = []
+            for output in outputs.get(cell.number, []):
+                if output.get("output_type") == "stream":
+                    pieces.append(str(output.get("text") or ""))
+                data = output.get("data") or {}
+                if "text/markdown" in data:
+                    pieces.append(str(data["text/markdown"]))
+            text = " ".join(pieces)
+            prose = [
+                line for line in text.splitlines()
+                if PRINTED_ANSWER_RE.search(line) and len(re.findall(r"[A-Za-z]{2,}", line)) >= 4
+            ]
+            joined = " ".join(prose)
+            if prose and len(joined.split()) >= min_words:
+                found.append(joined)
+        return found
 
     def _income_columns(self, ctx: GradingContext, config: dict[str, Any]) -> set[str]:
         """The names the income column goes by: the ACS code and what it was renamed to."""

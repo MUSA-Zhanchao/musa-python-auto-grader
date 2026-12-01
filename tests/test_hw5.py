@@ -272,3 +272,148 @@ def test_a_plot_of_something_other_than_income_goes_to_a_person(tmp_path):
     assert plot.confidence < 0.8
     assert "`latitude`" in plot.feedback
     assert plot.evidence["y_column"] == "latitude"
+
+
+# ---------------------------------------------------------------------------
+# Calibration on the real class (HW5, Nov 2026): false negatives
+# ---------------------------------------------------------------------------
+
+GOOD_FILTER = 'income = income.loc[income["B19013_001E"] > 0]\n'
+GOOD_RENAME = 'income = income.rename(columns={"B19013_001E": "median_income"})\n'
+
+
+def _code_cell(nb, text):
+    return next(c for c in nb.cells if c.cell_type == "code" and text in c.source)
+
+
+def test_ge_zero_and_a_new_income_column_count(tmp_path):
+    def edit(nb):
+        _replace(nb, GOOD_FILTER + GOOD_RENAME,
+                 'income["median_income"] = income["B19013_001E"]\n'
+                 'income = income.loc[income["median_income"].ge(0)]\n')
+
+    income = _grade_variant(tmp_path, edit)["census_income"]
+    assert income.automatic_score == 20, income.feedback
+
+
+def test_negatives_dropped_in_the_next_cell_count(tmp_path):
+    def edit(nb):
+        _replace(nb, GOOD_FILTER, "")
+        _replace(nb, "tracts.head()", 'tracts = tracts.loc[tracts["median_income"] >= 0]\ntracts.head()')
+
+    income = _grade_variant(tmp_path, edit)["census_income"]
+    assert income.automatic_score == 20, income.feedback
+    assert "Found outside the 1.1 cells" in income.feedback
+
+
+def test_an_unrelated_positive_filter_elsewhere_does_not_count(tmp_path):
+    def edit(nb):
+        _replace(nb, GOOD_FILTER, "")
+        _replace(nb, "len(restaurants)",
+                 'restaurants = restaurants.loc[restaurants["review_count"] > 0]\nlen(restaurants)')
+
+    income = _grade_variant(tmp_path, edit)["census_income"]
+    assert income.automatic_score == 17
+
+
+def test_pygris_tracts_under_an_alias_count(tmp_path):
+    def edit(nb):
+        _replace(nb, 'import pygris\n\ntracts = pygris.tracts(',
+                 'from pygris import tracts as download_tracts\n\ntracts = download_tracts(')
+
+    assert _grade_variant(tmp_path, edit)["census_tracts"].automatic_score == 15
+
+
+def test_reprojecting_at_the_end_of_1_3_counts_for_1_4(tmp_path):
+    def edit(nb):
+        _replace(nb, "restaurants = restaurants.to_crs(tracts.crs)\n", "")
+        _replace(nb, "len(restaurants)", "restaurants = restaurants.to_crs(tracts.crs)\nlen(restaurants)")
+
+    join = _grade_variant(tmp_path, edit)["spatial_join"]
+    assert join.automatic_score == 15, join.feedback
+
+
+def test_an_empty_1_5_after_joining_income_carrying_tracts_counts(tmp_path):
+    def edit(nb):
+        cell = _code_cell(nb, "restaurants_income = joined.merge")
+        cell.source = "# done in the previous step"
+        cell.outputs = []
+
+    merge = _grade_variant(tmp_path, edit)["income_merge"]
+    assert merge.automatic_score == 10, merge.feedback
+    assert "1.4 spatial join" in merge.feedback
+
+
+def test_a_renumbered_heading_is_graded_by_its_title(tmp_path):
+    def edit(nb):
+        heading = next(c for c in nb.cells if c.cell_type == "markdown" and "### 1.5" in c.source)
+        index = nb.cells.index(heading)
+        del nb.cells[index:index + 2]  # the 1.5 heading and its code cell
+        plot = next(c for c in nb.cells if c.cell_type == "markdown" and "### 1.6" in c.source)
+        plot.source = plot.source.replace("### 1.6", "### 1.5")
+
+    items = _grade_variant(tmp_path, edit)
+    assert items["stars_income_plot"].automatic_score == 15, items["stars_income_plot"].feedback
+    assert "numbered 1.5" in items["stars_income_plot"].feedback
+    assert items["income_merge"].automatic_score == 10, items["income_merge"].feedback
+
+
+def _printed_answer(nb, text):
+    nb.cells.pop()  # the markdown answer cell
+    plot = _code_cell(nb, "sns.lineplot")
+    plot.outputs.append(nbformat_stream(text))
+
+
+def nbformat_stream(text):
+    import nbformat
+    return nbformat.v4.new_output("stream", name="stdout", text=text)
+
+
+def test_an_answer_printed_by_code_counts(tmp_path):
+    def edit(nb):
+        _printed_answer(nb, "Pearson correlation: 0.107\n"
+                            "There is a weak positive linear association in this sample.\n"
+                            "This association does not show that income causes ratings.\n")
+
+    plot = _grade_variant(tmp_path, edit)["stars_income_plot"]
+    assert plot.automatic_score == 15, plot.feedback
+
+
+def test_a_printed_coefficient_alone_is_not_an_answer(tmp_path):
+    def edit(nb):
+        _printed_answer(nb, "Correlation coefficient: 0.108\n")
+
+    plot = _grade_variant(tmp_path, edit)["stars_income_plot"]
+    assert plot.automatic_score == 13
+    assert "written answer" in plot.feedback
+
+
+def _silent_cells(nb, keep_counts):
+    for cell in nb.cells:
+        if cell.cell_type == "code" and "lineplot" not in cell.source:
+            cell.outputs = []
+            if not keep_counts:
+                cell.execution_count = None
+
+
+def test_cells_that_ran_without_printing_count_as_run(tmp_path):
+    execution = _grade_variant(tmp_path, lambda nb: _silent_cells(nb, True))["notebook_execution"]
+    assert execution.automatic_score == 10, execution.feedback
+
+
+def test_unnumbered_silent_cells_still_look_partly_run(tmp_path):
+    execution = _grade_variant(tmp_path, lambda nb: _silent_cells(nb, False))["notebook_execution"]
+    assert execution.automatic_score == 7
+
+
+def test_a_truncated_notebook_is_named_not_graded_as_empty(tmp_path):
+    import nbformat
+
+    folder = tmp_path / "subs" / "student_cut"
+    folder.mkdir(parents=True)
+    text = nbformat.writes(_builder().good_notebook())
+    (folder / "assignment-5.ipynb").write_text(text[: len(text) // 2])
+    result = _grade(tmp_path / "subs", tmp_path, MODE_LOCAL).results["student_cut"]
+    assert result.total_score == 0
+    assert result.needs_review
+    assert all("truncated or corrupt" in item.feedback for item in result.items)
