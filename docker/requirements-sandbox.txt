@@ -36,7 +36,7 @@ rasterstats==0.21.0
 hvplot==0.13.0
 holoviews==1.23.2
 bokeh==3.10.2
-panel==1.10.0
+panel==1.11.1
 geoviews==1.16.0
 cartopy==0.26.0
 mapclassify==2.11.0
