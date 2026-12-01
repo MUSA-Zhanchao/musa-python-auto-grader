@@ -134,6 +134,16 @@ def test_grades_csv_contents(tmp_path):
     assert lines[1].startswith("student_001,student_001,25,30")
 
 
+def test_grades_csv_says_not_run_for_a_notebook_that_is_never_executed(tmp_path):
+    unrun = make_result("student_002", success=False)
+    unrun.execution = ExecutionRecord(success=False, attempted=False, mode="not_executed")
+    failed = make_result("student_003", success=False)
+    session = make_session(tmp_path, [unrun, failed])
+    rows = {line.split(",")[0]: line.split(",")[6]
+            for line in session.grades_csv().strip().splitlines()[1:]}
+    assert rows == {"student_002": "not_run", "student_003": "error"}
+
+
 def test_archive_contains_everything(tmp_path):
     session = make_session(tmp_path, [make_result()])
     with zipfile.ZipFile(__import__("io").BytesIO(session.archive_zip())) as archive:
