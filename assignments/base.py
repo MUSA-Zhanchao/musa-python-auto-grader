@@ -154,7 +154,24 @@ class AssignmentGrader:
     def grade(self, ctx: GradingContext) -> list[RubricItemResult]:
         results: list[RubricItemResult] = []
         no_submission = ctx.analysis.parse_error == "no notebook submitted"
+        # A file that is there but is not a readable notebook — most often cut
+        # off during upload — would otherwise read as "no code cells". Say what
+        # happened and send it to a person instead of grading it as empty.
+        unreadable = (
+            not no_submission and not ctx.analysis.valid and bool(ctx.analysis.parse_error)
+        )
         for item in self.rubric.items:
+            if unreadable:
+                results.append(
+                    self.result(
+                        item, 0.0, STATUS_MANUAL_REVIEW, 0.0,
+                        "The submitted notebook file could not be read "
+                        f"({ctx.analysis.parse_error[:200]}); it looks truncated or "
+                        "corrupt. Ask the student for a working copy, or grade by hand.",
+                        {"unreadable_notebook": ctx.analysis.parse_error},
+                    )
+                )
+                continue
             if no_submission and item.type != "execution":
                 results.append(
                     self.result(
