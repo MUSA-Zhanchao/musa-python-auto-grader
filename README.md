@@ -15,17 +15,17 @@ a structural check, a notebook result, or an explicit human judgement.
 - We only used LLM to assist build this tool, but no student assignments were upload to LLM.
 
 
-## Five assignments, five different things to grade against
+## Six assignments, six different things to grade against
 
-The dataset decides what can be checked, and the five assignments hand the
-grader five different situations:
+The dataset decides what can be checked, and the six assignments hand the
+grader six different situations:
 
-| | Assignment 1 — The Donut Effect | Assignment 2 — Exploratory Visualization | Assignment 3 — Evictions and the NDVI | Assignment 4 — Street Networks & Scraping | Assignment 5 — Yelp Reviews & Census Income |
-|---|---|---|---|---|---|
-| Dataset | One Zillow file, **downloaded by each student** | The student's own choice, **never handed in** | **One zip, distributed with the assignment** | **Downloaded and scraped live** from OSM, ArcGIS and Craigslist | Census API and TIGER downloads, plus a Yelp extract of an **8 GB** dataset |
-| Is there an answer key? | No — Zillow revises the file monthly, so counts and percentages differ legitimately | No — every student explores a different dataset | **Yes** — everyone runs the same five files | Only the template's own rough figures ("about 3,750 crashes") | Only the template's "7,350 restaurants" and Philadelphia's ~408 tracts |
-| What is graded | Whether each step *worked*, against the student's own data | Whether the student can *produce the required elements* | Whether each result *is the right one* | Whether each step is *written and shown run* | Whether each step is written, *under its own heading*, and shown run |
-| Where the evidence comes from | The grading run's own execution | The outputs the student saved in the notebook | **Both** — the answers the notebook shows, confirmed by a re-run when one is possible | The code and saved outputs only — **the notebook is never run** | The same — **never run, and no data file is ever opened** |
+| | Assignment 1 — The Donut Effect | Assignment 2 — Exploratory Visualization | Assignment 3 — Evictions and the NDVI | Assignment 4 — Street Networks & Scraping | Assignment 5 — Yelp Reviews & Census Income | Assignment 6 — Predicting Housing Prices |
+|---|---|---|---|---|---|---|
+| Dataset | One Zillow file, **downloaded by each student** | The student's own choice, **never handed in** | **One zip, distributed with the assignment** | **Downloaded and scraped live** from OSM, ArcGIS and Craigslist | Census API and TIGER downloads, plus a Yelp extract of an **8 GB** dataset | OPA sales **queried live** from CARTO, plus a zip of tracts and neighbourhoods |
+| Is there an answer key? | No — Zillow revises the file monthly, so counts and percentages differ legitimately | No — every student explores a different dataset | **Yes** — everyone runs the same five files | Only the template's own rough figures ("about 3,750 crashes") | Only the template's "7,350 restaurants" and Philadelphia's ~408 tracts | Only the shipped files' 384 tracts and 159 neighbourhoods |
+| What is graded | Whether each step *worked*, against the student's own data | Whether the student can *produce the required elements* | Whether each result *is the right one* | Whether each step is *written and shown run* | Whether each step is written, *under its own heading*, and shown run | The same, plus three named modelling mistakes |
+| Where the evidence comes from | The grading run's own execution | The outputs the student saved in the notebook | **Both** — the answers the notebook shows, confirmed by a re-run when one is possible | The code and saved outputs only — **the notebook is never run** | The same — **never run, and no data file is ever opened** | The same — **never run**: no API query, no grid search |
 
 ---
 
@@ -426,6 +426,59 @@ is in Philadelphia.
 | 1.6 | Line plot of income vs. stars, and the question answered | 15 |
 | | **Total** | **100** |
 
+## Assignment 6 — grading a model without fitting it
+
+Assignment 6 adds a third reason not to run anything. 2.1 queries the CARTO API
+for every single-family sale of 2022, and 2.4 fits a `GridSearchCV` over a
+random forest — k folds for every hyperparameter combination, on tens of
+thousands of sales. A re-run would repeat the download once per student, fail
+at cell 1 in the network-less sandbox anyway, and hold a grading machine for
+minutes per notebook.
+
+So `rubrics/hw6.yaml` says `execution: mode: never` too, and `HW6Grader`
+extends Assignment 5's grader: each code cell is graded under the `### 2.x`
+heading it sits beneath (the template skips 2.7, and so does the rubric), and
+the outputs the student's own run saved back it up. The template's QCT list is
+scaffold and earns nothing; the template ships that cell already executed, so a
+notebook with no code of the student's own is not taken for a partly run one.
+
+- **Three mistakes are checked in code, not by regex**, each a small deduction a
+  person confirms:
+  - the grid names fewer than **two** forest hyperparameters (pipeline keys such
+    as `randomforestregressor__max_depth`, in a dict literal or `dict(...)`; a
+    grid over preprocessing parameters only does not count) (−3);
+  - **ZIP code is a feature** — the instructions say neighbourhood *instead of*
+    ZIP. Only string literals are read, so Python's `zip()` never counts, and a
+    line that drops the column is not using it (−2);
+  - the **absolute** percent error where the signed one is asked for — only when
+    *every* line computing a percent error takes `abs`, since students often
+    report a MAPE beside the signed error (−2).
+- **What students legitimately do differently costs nothing:** `carto2gpd`
+  instead of `requests`, `train_size=0.7`, a `TransformedTargetRegressor` (no
+  `np.exp` needed in 2.5), `(pred / actual - 1) * 100`, a folium or hvplot map
+  instead of a static one.
+- **The QCT list holds tract names** ("28.01"), so `GEOID10.isin(qct)` marks no
+  sale at all. That is named and sent to a person, not deducted.
+- **Numbers only raise confidence.** 384 tracts and 159 neighbourhoods are facts
+  about the shipped zip; a test-set R² between 0 and 1 is reported. The number
+  of sales depends on the day the API was queried, so it is reported and never
+  used to doubt a step.
+
+### Where the 100 points go
+
+| | Item | Points |
+|---|---|---|
+| | Notebook run and submitted with its outputs | 10 |
+| 2.1 | Single-family 2022 sales from the CARTO API | 12 |
+| 2.2 | Census tracts and neighbourhoods loaded | 6 |
+| 2.3 | Each sale joined to its neighbourhood and tract (`index_right` dropped) | 10 |
+| 2.4 | Random forest: price trim, ColumnTransformer, one-hot neighbourhood, 70/30 split, log price, GridSearchCV over ≥ 2 hyperparameters, test R² | 30 |
+| 2.5 | Signed percent error of each test prediction, in dollars | 10 |
+| 2.6 | Test-set sales with tract info, geometry and percent error | 7 |
+| 2.8 | Map of the median percent error by tract, rendered | 9 |
+| 2.9 | Median percent error in Qualifying Census Tracts vs. the rest | 6 |
+| | **Total** | **100** |
+
 ---
 
 ## Quickstart
@@ -524,6 +577,19 @@ python cli.py grade examples/hw5_submissions --rubric rubrics/hw5.yaml
 Four submissions — complete, one with the usual mistakes that also reads the
 full Yelp dump, one that crashes at 1.3, and the untouched template. They score
 100, 86, 44 and 3 in either mode; nothing is executed and no data is read.
+
+For Assignment 6:
+
+```bash
+python examples/make_hw6_submissions.py
+python cli.py grade examples/hw6_submissions --rubric rubrics/hw6.yaml
+```
+
+Four submissions — complete, one with the usual mistakes (ZIP code as a
+feature, one hyperparameter, an 80/20 split, the absolute error, QCTs matched
+on GEOID, a map that never rendered), one whose run dies at 2.4, and the
+untouched template. They score 100, 88, 63 and 3 in either mode; nothing is
+executed and no data is read.
 
 To have the grader re-run each notebook and confirm what it shows, unzip the data
 and supply all five files:
@@ -654,10 +720,11 @@ instrumented with probe cells, and a subprocess executes it — by default insid
 container with no network, capped memory and CPU, a read-only root filesystem and
 no host environment variables (see [docker/README.md](docker/README.md)).
 
-Assignments 4 and 5 are the exception: their rubrics say `execution: mode: never`,
+Assignments 4, 5 and 6 are the exception: their rubrics say `execution: mode: never`,
 so this step is skipped for them entirely, in every mode — see
 [Assignment 4](#assignment-4--grading-without-running-anything) and
-[Assignment 5](#assignment-5--grading-without-running-anything-or-loading-the-data).
+[Assignment 5](#assignment-5--grading-without-running-anything-or-loading-the-data)
+and [Assignment 6](#assignment-6--grading-a-model-without-fitting-it).
 
 Errors do not stop grading. `allow_errors` is on, so the notebook runs to the end,
 the first failing cell and its traceback are recorded, and every check that can
@@ -807,17 +874,19 @@ assignments/
   hw3.py                Assignment 3 checks
   hw4.py                Assignment 4 checks (never executes the notebook)
   hw5.py                Assignment 5 checks (never executes it, never reads its data)
+  hw6.py                Assignment 6 checks (never queries CARTO, never fits the model)
 rubrics/hw1.yaml        the grading policy, as configuration
 rubrics/hw2.yaml        the grading policy, as configuration
 rubrics/hw3.yaml        the answer key, as configuration
 rubrics/hw4.yaml        static grading policy; execution: never
 rubrics/hw5.yaml        static grading policy; execution: never
+rubrics/hw6.yaml        static grading policy; execution: never
 docker/                 sandbox image, app image, pinned sandbox packages
 docker-compose.yml      runs the app image
 .github/                CI workflow and Dependabot
-tests/                  347 tests
+tests/                  407 tests
 examples/               synthetic data, nine demo notebooks, fifteen submissions
-assignment_template/    the notebooks handed to students, and HW3's data zip
+assignment_template/    the notebooks handed to students, and HW3's and HW6's data
 ```
 
 ---
@@ -841,7 +910,7 @@ results/<session_id>/
 ## Tests
 
 ```bash
-python -m pytest              # 347 tests, ~40s
+python -m pytest              # 407 tests, ~40s
 python -m pytest -m "not slow"  # skip the ones that execute real kernels
 python -m pytest -m docker    # grade a notebook in the sandbox image (needs it built)
 ruff check .                  # syntax errors and undefined names
@@ -857,14 +926,12 @@ pinned packages, the base images and the Actions; each goes through the same CI.
 
 ## Scope
 
-Implemented: Assignments 1, 2, 3, 4 and 5, Streamlit UI, Docker isolation, rubric
+Implemented: Assignments 1, 2, 3, 4, 5 and 6, Streamlit UI, Docker isolation, rubric
 engine, review queue, manual overrides, regrading, exports, optional LLM grading.
 
 Not built (per design.md §37): Canvas API integration, authentication, cloud
 deployment, student accounts, a database, live scraping (Assignment 4 is graded
-without running it, precisely so that nothing is scraped), Assignment 6. Its
-template is in `assignment_template/` and the architecture is ready for it —
-it needs a rubric YAML and a grader class.
+without running it, precisely so that nothing is scraped).
 
 Adding an assignment means a rubric YAML plus a grader class in `assignments/`
 that registers `check_<rubric_id>` methods — `assignments/base.py` handles
