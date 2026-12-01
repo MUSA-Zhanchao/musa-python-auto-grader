@@ -47,6 +47,36 @@ PERCENT_ERROR_RES = [
 ]
 # A map rendered as HTML rather than an image: folium, hvplot/bokeh, plotly.
 HTML_MAP_RE = re.compile(r"(?i)leaflet|folium|bokeh|plotly|<iframe")
+DROP_CALL_RE = re.compile(r"\bdrop\s*\(")
+ASSIGN_RE = re.compile(r"^\s*(?P<target>[^=\n]+?)\s*(?<![=!<>])=(?!=)\s*(?P<value>.+)$")
+# A line that summarises the error (a MAPE) rather than replacing it.
+SUMMARY_RE = re.compile(r"\.(?:mean|median|describe|sum|std|agg)\s*\(|\b(?:mean|median)\s*\(")
+
+
+def _without_drop_calls(text: str) -> str:
+    """The text with every ``drop(...)`` call removed, however many lines it spans."""
+    out: list[str] = []
+    position = 0
+    for match in DROP_CALL_RE.finditer(text):
+        if match.start() < position:
+            continue
+        out.append(text[position:match.start()])
+        depth, index, quote = 1, match.end(), ""
+        while index < len(text) and depth:
+            char = text[index]
+            if quote:
+                if char == quote:
+                    quote = ""
+            elif char in "\"'":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            index += 1
+        position = index
+    out.append(text[position:])
+    return "".join(out)
 
 
 @register
@@ -229,11 +259,12 @@ class HW6Grader(HW5Grader):
         """Column names that say ZIP, outside a ``drop``.
 
         Only string literals are read, so Python's ``zip()`` never counts, and a
-        line that drops the column is the student removing it, not using it.
+        ``drop(...)`` call — on one line or several — is the student removing
+        the column, not using it.
         """
         found: list[str] = []
-        for line in text.splitlines():
-            if re.search(r"\bdrop\(|\bdel\b|exclude", line):
+        for line in _without_drop_calls(text).splitlines():
+            if re.search(r"\bdel\b|exclude", line):
                 continue
             for literal in STRING_RE.findall(line):
                 if re.search(pattern, literal) and literal not in found:
@@ -260,8 +291,11 @@ class HW6Grader(HW5Grader):
 
         2.6 says "make sure to use the percent error and not the absolute
         percent error". Students often compute both — a MAPE to report and the
-        signed error to map — so the deduction is taken only when every line
-        that computes a percent error, in 2.5 and 2.6, takes its absolute value.
+        signed error to map — so the deduction is taken when every line that
+        computes a percent error, in 2.5 and 2.6, takes its absolute value, or
+        when a signed error is later replaced by its absolute value
+        (``test_sales["error"] = percent_error.abs()``). A MAPE summarised from
+        it (``.abs().mean()``) is a report, not a replacement.
         """
         config = item.config
         result = self.section_steps(ctx, item)
@@ -272,7 +306,12 @@ class HW6Grader(HW5Grader):
             if any(p.search(line) for p in PERCENT_ERROR_RES)
         ]
         absolute = re.compile(str(config.get("absolute_pattern", r"\babs\(")))
-        if lines and all(absolute.search(line) for line in lines):
+        replaced = self._abs_replacements(
+            self.code(ctx).text(cells + later), absolute
+        )
+        if replaced:
+            lines = replaced
+        if lines and (replaced or all(absolute.search(line) for line in lines)):
             penalty = float(config.get("absolute_penalty", 2))
             result = self._with_deduction(
                 result, item, penalty,
@@ -281,6 +320,32 @@ class HW6Grader(HW5Grader):
                 "absolute_error_lines", lines[:3],
             )
         return result
+
+    def _abs_replacements(self, text: str, absolute: re.Pattern) -> list[str]:
+        """Lines that store the absolute value of a signed percent error.
+
+        Names carrying the signed error are followed through plain assignments
+        (``test_sales["error"] = percent_error``); a later assignment that takes
+        ``abs`` of one of them, without summarising it, is the mistake.
+        """
+        signed: list[str] = []
+        found: list[str] = []
+        for line in text.splitlines():
+            match = ASSIGN_RE.match(line)
+            if not match:
+                continue
+            target = match.group("target").strip()
+            value = match.group("value")
+            computes = any(p.search(line) for p in PERCENT_ERROR_RES)
+            uses = any(re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", value) for name in signed)
+            if SUMMARY_RE.search(value):
+                continue
+            if absolute.search(value) and uses and not computes:
+                found.append(line.strip())
+            elif (computes and not absolute.search(value)) or (uses and not absolute.search(value)):
+                if target not in signed:
+                    signed.append(target)
+        return found
 
     # =====================================================================
     # 2.8 — the map

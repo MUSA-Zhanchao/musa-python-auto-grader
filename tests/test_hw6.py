@@ -353,3 +353,62 @@ def test_code_written_without_running_it_shows_no_run(tmp_path):
 
     execution = _grade_variant(tmp_path, edit)["notebook_execution"]
     assert execution.automatic_score == 3
+
+
+# ---------------------------------------------------------------------------
+# PR #41 review: a multiline drop, and an absolute value stored later
+# ---------------------------------------------------------------------------
+
+def test_a_zip_column_dropped_over_several_lines_is_not_a_feature(tmp_path):
+    def edit(nb):
+        _replace(nb, 'cat_cols = ["MAPNAME"]\n',
+                 'cat_cols = ["MAPNAME"]\n'
+                 "sales = sales.drop(\n"
+                 '    columns=["zip_code"]\n'
+                 ")\n")
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.automatic_score == 30, forest.feedback
+    assert "zip_features" not in forest.evidence
+
+
+def test_a_zip_feature_after_a_drop_call_is_still_found(tmp_path):
+    def edit(nb):
+        _replace(nb, 'cat_cols = ["MAPNAME"]\n',
+                 'sales = sales.drop(\n    columns=["index_right"]\n)\n'
+                 'cat_cols = ["MAPNAME", "zip_code"]\n')
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.automatic_score == 28
+    assert forest.evidence["zip_features"] == ["zip_code"]
+
+
+@pytest.mark.parametrize("assignment", [
+    'test_sales["percent_error"] = percent_error.abs()',
+    'test_sales["percent_error"] = np.abs(percent_error)',
+])
+def test_a_signed_error_stored_as_its_absolute_value_is_found(tmp_path, assignment):
+    def edit(nb):
+        _replace(nb, 'test_sales["percent_error"] = percent_error', assignment)
+
+    error = _grade_variant(tmp_path, edit)["percent_error"]
+    assert error.automatic_score == 8, error.feedback
+    assert "absolute value" in error.feedback
+
+
+def test_a_column_made_absolute_in_place_is_found(tmp_path):
+    def edit(nb):
+        _replace(nb, 'test_sales["percent_error"] = percent_error',
+                 'test_sales["percent_error"] = percent_error\n'
+                 'test_sales["percent_error"] = test_sales["percent_error"].abs()')
+
+    assert _grade_variant(tmp_path, edit)["percent_error"].automatic_score == 8
+
+
+def test_a_mape_summarised_from_the_signed_error_is_not_a_replacement(tmp_path):
+    def edit(nb):
+        _replace(nb, 'test_sales["percent_error"] = percent_error',
+                 'test_sales["percent_error"] = percent_error\n'
+                 "mape = percent_error.abs().mean()")
+
+    assert _grade_variant(tmp_path, edit)["percent_error"].automatic_score == 10
