@@ -333,7 +333,7 @@ def new_session_id(assignment_id: str) -> str:
 
 
 def _execution_status(execution) -> str:
-    """HW2/HW4/HW5 never run the notebook; that is not an execution error."""
+    """HW2/HW4/HW5/HW6 never run the notebook; that is not an execution error."""
     if execution.success:
         return "success"
     if execution.timeout:

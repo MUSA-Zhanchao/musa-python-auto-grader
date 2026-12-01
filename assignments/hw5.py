@@ -63,6 +63,8 @@ def _title_key(title: str) -> str:
 @register
 class HW5Grader(HW4Grader):
     assignment_id = "hw5"
+    # How the template numbers its steps, for feedback ("no 1.x headings").
+    heading_label = "1.x"
 
     # -- which step each cell belongs to ----------------------------------
     def layout(self, ctx: GradingContext) -> dict[str, Any]:
@@ -144,7 +146,9 @@ class HW5Grader(HW4Grader):
         if mine:
             return mine, ""
         if not layout["has_headings"]:
-            return list(cells), "The notebook has no 1.x headings, so all its code was read."
+            return list(cells), (
+                f"The notebook has no {self.heading_label} headings, so all its code was read."
+            )
         return [], (
             f"There is no code under the {section} heading; if the step was done "
             "elsewhere in the notebook, please grade it by hand."

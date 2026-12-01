@@ -1,0 +1,314 @@
+# ---------------------------------------------------------------------------
+# MUSA 5500 — Assignment 6: Predictive modeling of housing prices in
+# Philadelphia, and the fairness of the model.
+#
+# Graded against assignment_template/assignment-6.ipynb.
+#
+# DESIGN NOTE — why this notebook is never run:
+# 2.1 queries the CARTO SQL API (phl.carto.com) for every single-family sale of
+# 2022, and 2.4 fits a GridSearchCV over a RandomForestRegressor — k folds times
+# every hyperparameter combination, on tens of thousands of sales. Re-running a
+# class would repeat the download once per student, fail at cell 1 in the
+# network-less Docker sandbox anyway, and tie a grading machine up for minutes
+# per notebook. So `execution: never` below switches execution off in every
+# execution mode, as for Assignments 4 and 5. The grade comes from the file the
+# student handed in, read two ways:
+#
+#   * the code they wrote, cell by cell, under the "### 2.x" heading each cell
+#     sits beneath, so the sjoin written for 2.3 does not earn 2.2, and the
+#     groupby of 2.9 does not earn 2.8's;
+#   * the outputs their own run saved — the sale and tract counts, the test-set
+#     R-squared, the rendered map, the QCT medians.
+#
+# The tracts and neighbourhoods files ship with the assignment
+# (assignment6-data.zip), so their counts are facts: 384 tracts, 159
+# neighbourhoods. The sales count depends on the day the API was queried and is
+# only reported, never used to doubt a step.
+#
+# Named mistakes, each a small deduction a person confirms: ZIP code used as a
+# feature (the instructions say neighbourhood *instead of* ZIP), fewer than two
+# hyperparameters in the grid, and the absolute percent error where the signed
+# one was asked for.
+#
+# The review policy is the same as every other assignment: full marks when the
+# evidence is there, and anything short of full marks goes to a person.
+# ---------------------------------------------------------------------------
+
+assignment:
+  id: hw6
+  name: "Assignment 6: Predictive Modeling of Housing Prices"
+  version: HW6-v1
+  total_points: 100
+  description: >
+    Query the OPA single-family sales of 2022 from the CARTO API, join each sale
+    to its neighbourhood and census tract, train a random forest on the log of
+    the sale price with a GridSearchCV over at least two hyperparameters,
+    compute each test sale's percent error, map its median by tract, and
+    compare Qualifying Census Tracts with the rest.
+
+execution:
+  # Never run a submission: see the design note above. Enforced in
+  # grader/service.py for every execution mode, local included.
+  mode: never
+
+settings:
+  score_rounding: 0.5
+  # The template, so the provided QCT list is not credited as student work.
+  template_notebook: assignment_template/assignment-6.ipynb
+
+discovery:
+  notebook_name_hints: ["assignment-6", "assignment6", "assignment_6", "hw6", "hw-6", "homework6", "housing", "musa"]
+  ignore_name_patterns: ["checkpoint", "untitled", "scratch", "practice", "lecture", "solution", "draft", "copy of"]
+
+data:
+  # Nothing to supply: the notebook is not run, so it never needs its data.
+  required: false
+  description: >
+    None. Assignment 6 is graded from the submitted notebook without running it,
+    so neither the CARTO sales nor assignment6-data.zip is needed.
+
+rubric:
+
+  - id: notebook_execution
+    name: Notebook was run and submitted with its outputs
+    points: 10
+    type: execution
+    description: >
+      The grader does not run this notebook, so this item reads the state the
+      student saved it in: whether the cells carry output, and whether any of
+      them shows an error from the student's own run.
+    config:
+      no_outputs_penalty: 7
+      min_output_coverage: 0.5
+      low_coverage_penalty: 3
+      error_penalty_each: 2
+      max_error_penalty: 6
+      why_not_executed: >-
+        Assignment 6 downloads its sales from the CARTO API and fits a
+        GridSearchCV over a random forest; the rubric forbids re-running it
+        (execution: never).
+
+  - id: opa_sales
+    name: "2.1 Single-family 2022 sales from the CARTO API"
+    points: 12
+    type: structural
+    description: >
+      The CARTO SQL API is queried for opa_properties_public, restricted to
+      single-family properties whose last sale was in 2022, and the result is
+      made a GeoDataFrame.
+    config:
+      section: "2.1"
+      requirements:
+        - label: the CARTO API is queried with requests
+          # carto2gpd, the course's wrapper around requests, counts too.
+          any: ['requests\.(?:get|post)\(', '\bget\([^\n]*carto', 'carto2gpd\.get\(']
+          points: 3
+        - label: the OPA property table on CARTO is named
+          any: ['(?i)carto\.com', '(?i)opa_properties_public']
+          points: 2
+        - label: only single-family properties are requested
+          # category_code 1 is "SINGLE FAMILY" in the OPA metadata.
+          any:
+            - "(?i)category_code\\s*(?:=|==|in\\b)\\s*\\(?\\s*['\"]?1\\b"
+            - '(?i)single\s*family'
+            - "(?i)category_code_description"
+          points: 3
+        - label: only sales during 2022 are requested
+          any: ['2022']
+          points: 3
+        - label: the result is made a GeoDataFrame
+          any: ['GeoDataFrame', 'from_features\(', 'points_from_xy\(', 'carto2gpd\.get\(', 'read_file\(']
+          points: 1
+      # Reported only: the count depends on the day the API was queried.
+      count_range: [10000, 40000]
+      doubt_outside_range: false
+
+  - id: regions
+    name: "2.2 Census tracts and neighbourhoods loaded"
+    points: 6
+    type: structural
+    description: >
+      Census_Tracts_2010.geojson and philadelphia-neighborhoods.geojson from
+      assignment6-data.zip are read with geopandas.
+    config:
+      section: "2.2"
+      requirements:
+        - label: the census tracts are read (Census_Tracts_2010)
+          any: ['(?i)census_tracts', '(?i)tracts?[^\n]*read_file\(', 'read_file\([^\n]*(?i:tract)']
+          points: 3
+        - label: the neighbourhoods are read (philadelphia-neighborhoods)
+          any: ['(?i)neighbou?rhood', '(?i)hoods?[^\n]*read_file\(']
+          points: 3
+      # Facts about the shipped files: 384 tracts, 159 neighbourhoods.
+      count_values: [384, 159]
+
+  - id: spatial_joins
+    name: "2.3 Each sale joined to its neighbourhood and census tract"
+    points: 10
+    type: structural
+    description: >
+      Two spatial joins — sales with neighbourhoods, then with tracts — with
+      the index_right column dropped between them.
+    config:
+      section: "2.3"
+      requirements:
+        - label: a spatial join of the sales with the neighbourhoods
+          any: ['sjoin\(', 'overlay\(']
+          points: 4
+        - label: a second spatial join with the census tracts
+          any: ['(?:sjoin|overlay)\([\s\S]*(?:sjoin|overlay)\(']
+          points: 4
+        - label: index_right is dropped before the second join
+          # Or a join that names its own suffixes, which avoids the clash.
+          any: ['index_right', 'lsuffix\s*=', 'rsuffix\s*=']
+          points: 2
+
+  - id: random_forest
+    name: "2.4 Random forest with a grid search on the log sale price"
+    points: 30
+    type: structural
+    description: >
+      Sales trimmed to $3,000–$1M; a pipeline of a ColumnTransformer
+      (numerical columns, one-hot neighbourhood — not ZIP code) and a
+      RandomForestRegressor; a 70/30 split predicting log price; GridSearchCV
+      over at least two hyperparameters; the R-squared on the test set.
+    config:
+      section: "2.4"
+      requirements:
+        - label: sales trimmed to prices between $3,000 and $1 million
+          all:
+            - '\b3_?000\b|\b3e3\b|\b3,000\b'
+            - '\b1e6\b|\b1_?000_?000\b|10\s*\*\*\s*6|\b1e\+06\b'
+          points: 3
+        - label: a ColumnTransformer for the numerical and categorical columns
+          any: ['ColumnTransformer\(', 'make_column_transformer\(']
+          points: 4
+        - label: the neighbourhood one-hot encoded
+          all: ['OneHotEncoder\(', '(?i)neighbo|["''](?:NAME|LISTNAME|MAPNAME)["'']']
+          points: 3
+        - label: a pipeline ending in a RandomForestRegressor
+          all: ['RandomForestRegressor\(', 'make_pipeline\(|Pipeline\(']
+          points: 4
+        - label: a 70/30 train/test split
+          all: ['train_test_split\(']
+          any: ['test_size\s*=\s*0?\.30?\b', 'train_size\s*=\s*0?\.70?\b', 'test_size\s*=\s*30\s*/\s*100']
+          points: 3
+        - label: the log of the sale price is predicted
+          any: ['(?:np|numpy|math)\.log1?p?\(', '\blog1?p?\(', 'func\s*=\s*np\.log']
+          # Logged where the sales were trimmed, a cell early.
+          earlier_any: ['(?:np|numpy)\.log1?p?\(']
+          points: 3
+        - label: a GridSearchCV over the pipeline
+          any: ['GridSearchCV\(']
+          points: 4
+        - label: the R-squared is computed on the test set
+          any: ['(?:\.score|r2_score)\([^\n]*(?i:test)', '(?i)r2_score\(\s*y_?te']
+          points: 3
+      # Not a regex: the grid must name at least two distinct hyperparameters.
+      min_hyperparameters: 2
+      hyperparameter_points: 3
+      hyperparameter_names:
+        - n_estimators
+        - max_depth
+        - min_samples_split
+        - min_samples_leaf
+        - max_features
+        - max_leaf_nodes
+        - max_samples
+        - bootstrap
+        - criterion
+        - min_impurity_decrease
+        - min_weight_fraction_leaf
+        - ccp_alpha
+      # ZIP code as a feature: the instructions say neighbourhood instead.
+      zip_pattern: '(?i)\bzip'
+      zip_penalty: 2
+      # A test-set R-squared the saved run shows in this range raises
+      # confidence; anything else is left to the code.
+      r2_range: [0.0, 1.0]
+
+  - id: percent_error
+    name: "2.5 Percent error of each test-set prediction, in sale price"
+    points: 10
+    type: structural
+    description: >
+      The best model predicts the test set, the log prediction is converted
+      back to dollars, and the signed percent error is computed.
+    config:
+      section: "2.5"
+      requirements:
+        - label: the best model predicts the test set
+          any: ['\.predict\(']
+          points: 3
+        - label: the log prediction is converted back to a sale price
+          any: ['(?:np|numpy|math)\.exp(?:m1)?\(', '\bexp(?:m1)?\(', '(?:np|numpy)\.e\s*\*\*']
+          # A TransformedTargetRegressor converts back on its own.
+          elsewhere_any: ['TransformedTargetRegressor\(']
+          points: 3
+        - label: the percent error (predicted - actual) / actual
+          any:
+            - '-[^\n]*\)\s*/'
+            - '/[^\n]*-\s*1\b'
+            - '/[^\n]*\*\s*100'
+            - '100\s*\*[^\n]*/'
+          points: 4
+      # The signed error is asked for (2.6: "not the absolute percent error").
+      absolute_pattern: '(?:np\.|numpy\.)?\babs\(|\.abs\(\)'
+      absolute_penalty: 2
+
+  - id: test_frame
+    name: "2.6 Test-set sales with tract info, geometry and percent error"
+    points: 7
+    type: structural
+    description: >
+      The test sales sliced out of the joined sales frame by the test index,
+      keeping geometry and tract info, with a new percent-error column.
+    config:
+      section: "2.6"
+      requirements:
+        - label: the test sales sliced from the joined sales by the test index
+          any: ['\.loc\[[^\n]*\.index', '\.index\b', '\.merge\(', '\.join\(', 'concat\(']
+          points: 4
+        - label: a new column holding the percent error
+          any: ['\[\s*["''][^"'']+["'']\s*\]\s*=(?!=)', '\.assign\(']
+          points: 3
+
+  - id: error_map
+    name: "2.8 Map of the median percent error by census tract"
+    points: 9
+    type: structural
+    description: >
+      The test sales grouped by GEOID10 with the median percent error, merged
+      back onto the tract geometries and plotted with geopandas.
+    config:
+      section: "2.8"
+      requirements:
+        - label: the median percent error by tract (groupby GEOID10)
+          all: ['groupby\(', 'median']
+          points: 3
+        - label: the medians merged back onto the tract geometries
+          any: ['\.merge\(', '\bmerge\(', '\.join\(']
+          points: 2
+        - label: a map is plotted
+          any: ['\.plot\(', '\.explore\(', 'hvplot', '(?i)choropleth']
+          points: 2
+      rendered_points: 2
+
+  - id: qct_comparison
+    name: "2.9 Median percent error in Qualifying Census Tracts vs. others"
+    points: 6
+    type: structural
+    description: >
+      A True/False column marking test sales in a QCT, and the median percent
+      error grouped by it.
+    config:
+      section: "2.9"
+      requirements:
+        - label: a True/False column marking sales in a Qualifying Census Tract
+          any: ['isin\(\s*qct', 'in\s+qct\b', 'isin\(']
+          points: 3
+        - label: the median percent error grouped by that column
+          all: ['groupby\(', 'median']
+          points: 3
+      # The QCT list holds tract *names* ("28.01"), not GEOIDs.
+      geoid_pattern: '(?i)geoid[^\n]*isin\(|isin\([^\n]*geoid'

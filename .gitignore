@@ -227,6 +227,7 @@ hw2_submissions/
 hw3_submissions/
 hw4_submissions/
 hw5_submissions/
+hw6_submissions/
 # Calibration scripts that read a real grading session. Even anonymised, they
 # are written against real student results and stay off the repository.
 hw*_aggregate.py
@@ -246,6 +247,10 @@ examples/hw4_broken_submission.ipynb
 examples/hw5_good_submission.ipynb
 examples/hw5_partial_submission.ipynb
 examples/hw5_broken_submission.ipynb
+# And Assignment 6's, by examples/make_hw6_submissions.py.
+examples/hw6_good_submission.ipynb
+examples/hw6_partial_submission.ipynb
+examples/hw6_broken_submission.ipynb
 
 .DS_Store
 .musa_grader_data/
