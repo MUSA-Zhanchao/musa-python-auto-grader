@@ -190,7 +190,8 @@ rubric:
           any: ['GeoDataFrame\(']
           points: 1.5
         - label: point geometry is built from DEC_LONG and DEC_LAT
-          all: ['DEC_LONG', 'DEC_LAT']
+          # PennDOT's column names come in either case depending on the download.
+          all: ['(?i)DEC_LONG', '(?i)DEC_LAT']
           any: ['points_from_xy\(', 'Point\(']
           points: 1.5
         - label: the CRS is set to EPSG:4326
@@ -375,7 +376,8 @@ rubric:
           any: ['BeautifulSoup\(']
           points: 1
         - label: it parses the driver's page source
-          any: ['page_source']
+          # Reading the rendered DOM through JavaScript is the same page source.
+          any: ['page_source', 'outerHTML', 'innerHTML']
           points: 1
 
   - id: listing_elements
@@ -464,7 +466,7 @@ rubric:
     config:
       # The loop cell: it calls the driver inside a for loop.
       loop_markers: ['for\s+\w+\s+in\b']
-      driver_markers: ['\.get\(', 'page_source']
+      driver_markers: ['\.get\(', 'page_source', 'outerHTML']
       implementation:
         - label: each page's HTML is parsed with BeautifulSoup inside the loop
           any: ['BeautifulSoup\(']

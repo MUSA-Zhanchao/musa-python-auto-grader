@@ -489,6 +489,38 @@ def test_trimmed_crashes_shown_by_year_add_up_to_the_count(tmp_path, monkeypatch
     assert "3,747 crashes" in trim.feedback
 
 
+def test_lowercase_coordinate_columns_and_an_outer_html_soup_count(tmp_path, monkeypatch):
+    items = _grade_cells(tmp_path, monkeypatch, [
+        *[(source, []) for source in PART1_CODE],
+        ("crashes_gdf = gpd.GeoDataFrame(crashes, geometry=gpd.points_from_xy("
+         'crashes["dec_long"], crashes["dec_lat"]), crs="EPSG:4326")', []),
+        ("driver = webdriver.Chrome()\ndriver.get(url)", []),
+        ('html = driver.execute_script("return document.documentElement.outerHTML")\n'
+         'soup = BeautifulSoup(html, "html.parser")', []),
+    ])
+    assert items["crash_geodataframe"].automatic_score == 4, items["crash_geodataframe"].feedback
+    assert items["soup"].automatic_score == 2, items["soup"].feedback
+
+
+def test_lowercase_swapped_coordinates_are_still_caught():
+    from assignments.hw4 import HW4Grader, build_code
+
+    code = build_code(['gpd.points_from_xy(crashes["dec_lat"], crashes["dec_long"])'], None)
+    assert HW4Grader._swapped_coordinates(code.cells)
+
+
+def test_an_out_of_range_count_is_reported_whole_not_by_its_pieces(tmp_path, monkeypatch):
+    items = _grade_cells(tmp_path, monkeypatch, [
+        *[(source, []) for source in PART1_CODE],
+        ("boundary = edges.geometry.union_all().convex_hull\n"
+         "central = crashes_gdf[crashes_gdf.within(boundary)]\n"
+         'print(f"{len(central):,} of {len(crashes_gdf):,} crashes")',
+         [_stream("2,098 of 23,470 crashes\n")]),
+    ])
+    trim = items["trim_crashes"]
+    assert "shows 2,098 near this step" in trim.feedback, trim.feedback
+
+
 def test_a_map_shown_in_the_next_cell_or_through_a_base64_iframe_is_rendered(
     tmp_path, monkeypatch
 ):

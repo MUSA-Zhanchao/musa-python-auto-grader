@@ -231,9 +231,7 @@ class GradingSession:
                     f"{result.max_score:g}",
                     "" if result.percentage is None else f"{result.percentage:g}",
                     grade_letter(result.percentage),
-                    "success" if result.execution.success else (
-                        "timeout" if result.execution.timeout else "error"
-                    ),
+                    _execution_status(result.execution),
                     str(result.needs_review).lower(),
                     str(result.reviewed).lower(),
                     str(result.has_manual_override).lower(),
@@ -332,3 +330,14 @@ def new_session_id(assignment_id: str) -> str:
     from datetime import datetime
 
     return f"{slugify(assignment_id)}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
+
+def _execution_status(execution) -> str:
+    """HW2/HW4/HW5 never run the notebook; that is not an execution error."""
+    if execution.success:
+        return "success"
+    if execution.timeout:
+        return "timeout"
+    if not getattr(execution, "attempted", True):
+        return "not_run"
+    return "error"

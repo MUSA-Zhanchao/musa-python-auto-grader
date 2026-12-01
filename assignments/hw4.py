@@ -45,7 +45,7 @@ from typing import Any, Iterable
 import nbformat
 
 from grader import charts as chartlib
-from grader.answers import FIGURE_RE, SOURCE_SUBMITTED, NotebookAnswers, read_answers
+from grader.answers import FIGURE_RE, GROUPED_NUMBER_RE, SOURCE_SUBMITTED, NotebookAnswers, read_answers
 from grader.function_sandbox import (
     STATUS_RAN,
     STATUS_SKIPPED,
@@ -69,7 +69,7 @@ from .base import AssignmentGrader, GradingContext, register
 ROOT = Path(__file__).resolve().parent.parent
 
 # Where Part 2 begins: the first cell that touches the browser or the soup.
-PART2_RE = re.compile(r"webdriver|BeautifulSoup|craigslist|page_source")
+PART2_RE = re.compile(r"webdriver|BeautifulSoup|craigslist|page_source|outerHTML")
 HIST_RE = re.compile(r"\bhist\s*\(|kind\s*=\s*[\"']hist[\"']|\.plot\.hist\s*\(|histplot\s*\(")
 READ_CSV_RE = re.compile(r"read_csv\s*\(")
 
@@ -521,8 +521,8 @@ class HW4Grader(AssignmentGrader):
                     x_arg = node.args[0]
                 if x_arg is None:
                     continue
-                x_source = ast.get_source_segment(source, x_arg) or ""
-                if y_column in x_source and x_column not in x_source:
+                x_source = (ast.get_source_segment(source, x_arg) or "").upper()
+                if y_column.upper() in x_source and x_column.upper() not in x_source:
                     return (ast.get_source_segment(source, node) or "")[:200]
         return ""
 
@@ -535,10 +535,17 @@ class HW4Grader(AssignmentGrader):
         for answer in self.answers(ctx).cells:
             if answer.code_cell not in wanted or answer.errored:
                 continue
+            # "2,098" is read both whole and as its pieces 2 and 098; a piece
+            # is not a count, and reporting "98 crashes" misleads the reviewer.
+            pieces = {
+                int(part)
+                for match in GROUPED_NUMBER_RE.findall(answer.text or "")
+                for part in match.lstrip("-").split(".")[0].split(",")
+            }
             for value in list(answer.shown) + list(answer.row_counts) + [
                 rows for rows, _ in answer.shapes
             ]:
-                if float(value).is_integer() and value >= 10:
+                if float(value).is_integer() and value >= 10 and int(value) not in pieces:
                     numbers.append(int(value))
         return numbers
 
