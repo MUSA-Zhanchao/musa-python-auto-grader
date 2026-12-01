@@ -297,11 +297,19 @@ class HW5Grader(HW4Grader):
                 and re.search(str(needs.get("join", r"sjoin\(")), join_text)
                 and re.search(str(needs.get("merge", r"merge\(")), merge_text)):
             return self.section_steps(ctx, item)
+        kept, why = self._join_keeps_income(ctx, join_text)
+        if kept is False:
+            # The join selected the tracts' columns and left income out: the
+            # restaurants never got it. Grade 1.5 as empty, for a person to see.
+            result = self.section_steps(ctx, item)
+            result.feedback += " " + why
+            result.evidence["join_keeps_income"] = why
+            return result
         deductions, met = self.run_requirements(config.get("requirements") or [], join_text)
         note = (
             f"There is no code under the {section} heading, but the {joined} spatial "
             f"join used the tracts that {needs.get('income_merged_in')} merged the "
-            "income into, so the restaurants already carry it."
+            f"income into. {why}"
         )
         evidence = {
             "graded_from": "the submitted notebook's code (not executed)",
@@ -314,8 +322,10 @@ class HW5Grader(HW4Grader):
             "notes": [note],
         }
         confidence, run_note = self.run_state(ctx, join_cells)
+        confidence = min(confidence, SOURCE_CONFIDENCE if kept else DOUBT_CONFIDENCE)
+        evidence["join_keeps_income"] = why
         return self.scored(
-            item, deductions, evidence, min(confidence, SOURCE_CONFIDENCE),
+            item, deductions, evidence, confidence,
             "The income was added to the restaurants by the spatial join.",
             [note] + ([run_note] if run_note else []),
         )
@@ -468,6 +478,48 @@ class HW5Grader(HW4Grader):
             f"{rendered[0] if rendered else '?'}, labelled, and the question is answered.",
             notes,
         )
+
+    def _join_keeps_income(self, ctx: GradingContext, join_text: str) -> tuple[bool | None, str]:
+        """Did the spatial join carry the income column onto the restaurants?
+
+        True when a column list in the join names income, or when the joined
+        frame is later used with an income column. False when the join selects
+        columns and none is income (``tracts[["GEOID", "geometry"]]``). None
+        when the code cannot tell — credited, but sent to a person.
+        """
+        plot_config = next(
+            (i.config for i in self.rubric.items if i.id == "stars_income_plot"), {}
+        )
+        income = self._income_columns(ctx, plot_config)
+        source = "\n".join(cell.student for cell in self.code(ctx).cells)
+        lists = {
+            name: re.findall(r"[\"'](\w+)[\"']", body)
+            for name, body in re.findall(r"(\w+)\s*=\s*\[([^\]]*)\]", source)
+        }
+        selected: list[list[str]] = [
+            re.findall(r"[\"'](\w+)[\"']", body)
+            for body in re.findall(r"\w+\s*\[\s*\[([^\]]*)\]\s*\]", join_text)
+        ]
+        selected += [
+            lists[name] for name in re.findall(r"\w+\s*\[\s*(\w+)\s*\]", join_text)
+            if name in lists
+        ]
+        if any(set(columns) & income for columns in selected):
+            return True, "The join's column list keeps the income column."
+        if selected:
+            return False, (
+                "The 1.4 join selects the tracts' columns without the income column, "
+                "so the restaurants do not carry it."
+            )
+        results = re.findall(r"(\w+)\s*=\s*(?:\w+\.)?sjoin\(", join_text)
+        later = [
+            line for line in source.splitlines()
+            if any(re.search(rf"\b{re.escape(r)}\b", line) for r in results)
+            and any(re.search(rf"[\"']{re.escape(c)}[\"']", line) for c in income)
+        ]
+        if later:
+            return True, "The joined frame is used with the income column afterwards."
+        return None, "Please check that the joined frame carries the income column."
 
     def _printed_answer(
         self, ctx: GradingContext, cells: list[CodeCell], min_words: int

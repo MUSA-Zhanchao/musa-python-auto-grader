@@ -333,15 +333,55 @@ def test_reprojecting_at_the_end_of_1_3_counts_for_1_4(tmp_path):
     assert join.automatic_score == 15, join.feedback
 
 
-def test_an_empty_1_5_after_joining_income_carrying_tracts_counts(tmp_path):
+DEMO_JOIN = 'tracts[["GEOID", "geometry"]]'
+INCOME_JOIN = 'tracts[["GEOID", "median_income", "geometry"]]'
+
+
+def _empty_1_5(nb):
+    cell = _code_cell(nb, "restaurants_income = joined.merge")
+    cell.source = "# done in the previous step"
+    cell.outputs = []
+
+
+def test_an_empty_1_5_after_a_join_that_drops_income_earns_nothing(tmp_path):
+    """The demo joins only GEOID and geometry: income never reaches the restaurants."""
+    merge = _grade_variant(tmp_path, _empty_1_5)["income_merge"]
+    assert merge.automatic_score == 0, merge.feedback
+    assert "without the income column" in merge.feedback
+    assert merge.confidence < 0.8
+
+
+def test_an_empty_1_5_after_a_join_that_keeps_income_counts(tmp_path):
     def edit(nb):
-        cell = _code_cell(nb, "restaurants_income = joined.merge")
-        cell.source = "# done in the previous step"
-        cell.outputs = []
+        _empty_1_5(nb)
+        _replace(nb, DEMO_JOIN, INCOME_JOIN)
 
     merge = _grade_variant(tmp_path, edit)["income_merge"]
     assert merge.automatic_score == 10, merge.feedback
     assert "1.4 spatial join" in merge.feedback
+    assert merge.confidence >= 0.8
+
+
+def test_an_empty_1_5_after_joining_the_whole_frame_counts_when_income_is_used(tmp_path):
+    def edit(nb):
+        _empty_1_5(nb)
+        _replace(nb, DEMO_JOIN, "tracts")
+        _replace(nb, "data=restaurants_income", "data=joined")
+
+    merge = _grade_variant(tmp_path, edit)["income_merge"]
+    assert merge.automatic_score == 10, merge.feedback
+    assert merge.confidence >= 0.8
+
+
+def test_an_empty_1_5_after_joining_the_whole_frame_goes_to_a_person_otherwise(tmp_path):
+    def edit(nb):
+        _empty_1_5(nb)
+        _replace(nb, DEMO_JOIN, "tracts")
+
+    merge = _grade_variant(tmp_path, edit)["income_merge"]
+    assert merge.automatic_score == 10, merge.feedback
+    assert merge.confidence < 0.8
+    assert "Please check" in merge.feedback
 
 
 def test_a_renumbered_heading_is_graded_by_its_title(tmp_path):
@@ -351,6 +391,7 @@ def test_a_renumbered_heading_is_graded_by_its_title(tmp_path):
         del nb.cells[index:index + 2]  # the 1.5 heading and its code cell
         plot = next(c for c in nb.cells if c.cell_type == "markdown" and "### 1.6" in c.source)
         plot.source = plot.source.replace("### 1.6", "### 1.5")
+        _replace(nb, DEMO_JOIN, INCOME_JOIN)
 
     items = _grade_variant(tmp_path, edit)
     assert items["stars_income_plot"].automatic_score == 15, items["stars_income_plot"].feedback
