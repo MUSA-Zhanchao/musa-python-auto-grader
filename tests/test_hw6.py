@@ -496,3 +496,16 @@ def test_a_worker_error_before_the_cells_own_result_is_not_a_failed_run(tmp_path
 
 def _code_cell(nb, text):
     return next(c for c in nb.cells if c.cell_type == "code" and text in c.source)
+
+
+def test_zip_in_a_feature_list_counts_even_when_also_in_a_drop_list(tmp_path):
+    """PR #43 review: cutting a drop list must not erase the same names elsewhere."""
+    def edit(nb):
+        _replace(nb, 'cat_cols = ["MAPNAME"]\n',
+                 'drop_cols = ["zip_code"]\n'
+                 "metadata = sales.drop(columns=drop_cols)\n"
+                 'cat_cols = ["MAPNAME", "zip_code"]\n')
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.evidence["zip_features"] == ["zip_code"]
+    assert forest.automatic_score == 28

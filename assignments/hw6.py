@@ -286,13 +286,17 @@ class HW6Grader(HW5Grader):
         """
         found: list[str] = []
         calls = [m.group(0) for m in _drop_call_spans(text)]
-        for name, body in LIST_RE.findall(text):
-            # A list named for dropping, or one passed to a drop call, lists
-            # columns being removed (``drop_cols = ["zip_code", ...]``).
-            if re.search(r"(?i)drop|exclude|remove", name) or any(
-                re.search(rf"\b{re.escape(name)}\b", call) for call in calls
-            ):
-                text = text.replace(body, "")
+        # A list named for dropping, or one passed to a drop call, lists
+        # columns being removed (``drop_cols = ["zip_code", ...]``). Only that
+        # list's own span is cut: the same names in a feature list still count.
+        dropped = [
+            match.span(2) for match in LIST_RE.finditer(text)
+            if re.search(r"(?i)drop|exclude|remove", match.group(1)) or any(
+                re.search(rf"\b{re.escape(match.group(1))}\b", call) for call in calls
+            )
+        ]
+        for start, end in reversed(dropped):
+            text = text[:start] + text[end:]
         for line in _without_drop_calls(text).splitlines():
             if re.search(r"\bdel\b|exclude", line):
                 continue
