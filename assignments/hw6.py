@@ -35,7 +35,10 @@ from .hw4 import CORROBORATED_CONFIDENCE, DOUBT_CONFIDENCE, CodeCell
 from .hw5 import HW5Grader
 
 # Keys of a parameter grid: {"rf__max_depth": [...]} and dict(rf__max_depth=[...]).
-GRID_KEY_RE = re.compile(r"[\"'](\w+)[\"']\s*:|\b(\w+__\w+)\s*=")
+# f-string keys too, as in the lecture: f"{model_step}__max_depth".
+GRID_KEY_RE = re.compile(r"(?:\bf)?[\"']((?:\{\w+\})?\w+)[\"']\s*:|\b(\w+__\w+)\s*=")
+# A list of column names: ``drop_cols = ["zip_code", ...]``, over several lines.
+LIST_RE = re.compile(r"\b(\w+)\s*=\s*\[([^\]]*)\]")
 # A grid key's step name that points at the forest, for a parameter not listed.
 FOREST_STEP_RE = re.compile(r"(?i)forest|rf|regress|model|estimator")
 STRING_RE = re.compile(r"[\"']([^\"'\n]*)[\"']")
@@ -53,14 +56,21 @@ ASSIGN_RE = re.compile(r"^\s*(?P<target>[^=\n]+?)\s*(?<![=!<>])=(?!=)\s*(?P<valu
 SUMMARY_RE = re.compile(r"\.(?:mean|median|describe|sum|std|agg)\s*\(|\b(?:mean|median)\s*\(")
 
 
-def _without_drop_calls(text: str) -> str:
-    """The text with every ``drop(...)`` call removed, however many lines it spans."""
-    out: list[str] = []
+class _Span:
+    def __init__(self, text: str, start: int, end: int):
+        self.start, self.end, self._text = start, end, text
+
+    def group(self, _: int = 0) -> str:
+        return self._text[self.start:self.end]
+
+
+def _drop_call_spans(text: str) -> list[_Span]:
+    """Every ``drop(...)`` call, to its closing parenthesis."""
+    spans: list[_Span] = []
     position = 0
     for match in DROP_CALL_RE.finditer(text):
         if match.start() < position:
             continue
-        out.append(text[position:match.start()])
         depth, index, quote = 1, match.end(), ""
         while index < len(text) and depth:
             char = text[index]
@@ -74,7 +84,18 @@ def _without_drop_calls(text: str) -> str:
             elif char == ")":
                 depth -= 1
             index += 1
+        spans.append(_Span(text, match.start(), index))
         position = index
+    return spans
+
+
+def _without_drop_calls(text: str) -> str:
+    """The text with every ``drop(...)`` call removed, however many lines it spans."""
+    out: list[str] = []
+    position = 0
+    for span in _drop_call_spans(text):
+        out.append(text[position:span.start])
+        position = span.end
     out.append(text[position:])
     return "".join(out)
 
@@ -251,6 +272,7 @@ class HW6Grader(HW5Grader):
         for quoted, keyword in GRID_KEY_RE.findall(text):
             key = quoted or keyword
             step, _, base = key.rpartition("__")
+            step = step.strip("{}")
             if base in listed or (step and FOREST_STEP_RE.search(step)):
                 found.add(base)
         return found
@@ -263,6 +285,18 @@ class HW6Grader(HW5Grader):
         the column, not using it.
         """
         found: list[str] = []
+        calls = [m.group(0) for m in _drop_call_spans(text)]
+        # A list named for dropping, or one passed to a drop call, lists
+        # columns being removed (``drop_cols = ["zip_code", ...]``). Only that
+        # list's own span is cut: the same names in a feature list still count.
+        dropped = [
+            match.span(2) for match in LIST_RE.finditer(text)
+            if re.search(r"(?i)drop|exclude|remove", match.group(1)) or any(
+                re.search(rf"\b{re.escape(match.group(1))}\b", call) for call in calls
+            )
+        ]
+        for start, end in reversed(dropped):
+            text = text[:start] + text[end:]
         for line in _without_drop_calls(text).splitlines():
             if re.search(r"\bdel\b|exclude", line):
                 continue

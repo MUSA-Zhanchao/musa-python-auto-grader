@@ -412,3 +412,100 @@ def test_a_mape_summarised_from_the_signed_error_is_not_a_replacement(tmp_path):
                  "mape = percent_error.abs().mean()")
 
     assert _grade_variant(tmp_path, edit)["percent_error"].automatic_score == 10
+
+
+# ---------------------------------------------------------------------------
+# Calibration on the real class (HW6, Dec 2026): false negatives
+# ---------------------------------------------------------------------------
+
+def test_f_string_grid_keys_from_the_lecture_count(tmp_path):
+    def edit(nb):
+        _replace(nb, GRID,
+                 'model_step = "randomforestregressor"\n'
+                 "grid = {\n"
+                 '    f"{model_step}__n_estimators": [50, 100],\n'
+                 '    f"{model_step}__max_depth": [10, None],\n'
+                 "}\n")
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.automatic_score == 30, forest.feedback
+    assert forest.evidence["hyperparameters"] == ["max_depth", "n_estimators"]
+
+
+def test_rows_made_a_geodataframe_before_the_join_count_for_2_1(tmp_path):
+    def edit(nb):
+        _replace(nb, 'sales = gpd.GeoDataFrame.from_features(response.json(), crs="EPSG:4326")\n',
+                 'sales = pd.DataFrame(response.json()["rows"])\n')
+        _replace(nb, 'sales = gpd.sjoin(sales, hoods',
+                 'sales = gpd.GeoDataFrame(sales, geometry=gpd.points_from_xy(sales["lng"], sales["lat"]), crs=4326)\n'
+                 'sales = gpd.sjoin(sales, hoods')
+
+    assert _grade_variant(tmp_path, edit)["opa_sales"].automatic_score == 12
+
+
+def test_an_error_column_added_in_2_5_on_a_split_frame_counts_for_2_6(tmp_path):
+    def edit(nb):
+        _replace(nb, "percent_error.describe()",
+                 'test_pred = sales.loc[test.index].copy()\n'
+                 'test_pred["pct_error"] = (predicted - actual) / actual * 100\n'
+                 "percent_error.describe()")
+        _replace(nb, 'test_sales = sales.loc[test.index].copy()\ntest_sales["percent_error"] = percent_error\n',
+                 'test_sales = test_pred[["sale_price", "pct_error", "GEOID10", "geometry"]]\n')
+
+    frame = _grade_variant(tmp_path, edit)["test_frame"]
+    assert frame.automatic_score == 7, frame.feedback
+
+
+def test_zip_in_a_list_of_columns_to_drop_is_not_a_feature(tmp_path):
+    def edit(nb):
+        _replace(nb, 'cat_cols = ["MAPNAME"]\n',
+                 'cat_cols = ["MAPNAME"]\n'
+                 'unused = [\n    "zip_code",\n    "owner_1",\n]\n'
+                 "sales = sales.drop(columns=[c for c in unused if c in sales.columns])\n")
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.automatic_score == 30, forest.feedback
+
+
+def test_predicting_the_test_set_at_the_end_of_2_4_counts_for_2_5(tmp_path):
+    def edit(nb):
+        _replace(nb, 'print("test R^2:", search.score(test, y_test))',
+                 "y_pred = search.best_estimator_.predict(test)\n"
+                 'print("test R^2:", search.score(test, y_test))')
+        _replace(nb, "predicted = np.exp(search.best_estimator_.predict(test))",
+                 "predicted = np.exp(y_pred)")
+
+    assert _grade_variant(tmp_path, edit)["percent_error"].automatic_score == 10
+
+
+def test_a_worker_error_before_the_cells_own_result_is_not_a_failed_run(tmp_path):
+    import nbformat
+
+    def edit(nb):
+        cell = _code_cell(nb, "search.fit(train, y_train)")
+        cell.outputs = [
+            nbformat.v4.new_output("error", ename="UnicodeDecodeError", evalue="codec", traceback=[]),
+            nbformat.v4.new_output("execute_result", data={"text/plain": "GridSearchCV(cv=3)"},
+                                   execution_count=4),
+        ] + list(cell.outputs)
+
+    items = _grade_variant(tmp_path, edit)
+    assert items["notebook_execution"].automatic_score == 10, items["notebook_execution"].feedback
+    assert items["random_forest"].confidence >= 0.8
+
+
+def _code_cell(nb, text):
+    return next(c for c in nb.cells if c.cell_type == "code" and text in c.source)
+
+
+def test_zip_in_a_feature_list_counts_even_when_also_in_a_drop_list(tmp_path):
+    """PR #43 review: cutting a drop list must not erase the same names elsewhere."""
+    def edit(nb):
+        _replace(nb, 'cat_cols = ["MAPNAME"]\n',
+                 'drop_cols = ["zip_code"]\n'
+                 "metadata = sales.drop(columns=drop_cols)\n"
+                 'cat_cols = ["MAPNAME", "zip_code"]\n')
+
+    forest = _grade_variant(tmp_path, edit)["random_forest"]
+    assert forest.evidence["zip_features"] == ["zip_code"]
+    assert forest.automatic_score == 28

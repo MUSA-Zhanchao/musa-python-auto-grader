@@ -490,11 +490,22 @@ def _read_cell(cell: Any, index: int, code_cell: int, origin: str) -> CellAnswer
     )
     texts: list[str] = []
 
-    for output in cell.get("outputs", []) or []:
+    outputs = cell.get("outputs", []) or []
+    # An exception stops a cell before it returns, so an error followed by the
+    # cell's own result was not fatal (e.g. joblib workers failing to decode
+    # a message on a non-UTF-8 locale while the fit completes).
+    last_error = max(
+        (i for i, o in enumerate(outputs) if o.get("output_type") == "error"), default=-1
+    )
+    finished = any(
+        o.get("output_type") == "execute_result" for o in outputs[last_error + 1:]
+    )
+    for output in outputs:
         kind = output.get("output_type")
         if kind == "error":
-            answers.errored = True
-            answers.error = f"{output.get('ename', '')}: {output.get('evalue', '')}"[:300]
+            if not finished:
+                answers.errored = True
+                answers.error = f"{output.get('ename', '')}: {output.get('evalue', '')}"[:300]
             continue
         if kind == "stream":
             text = _join(output.get("text"))
