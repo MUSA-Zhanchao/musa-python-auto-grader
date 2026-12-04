@@ -118,6 +118,9 @@ rubric:
           points: 3
         - label: the result is made a GeoDataFrame
           any: ['GeoDataFrame', 'from_features\(', 'points_from_xy\(', 'carto2gpd\.get\(', 'read_file\(']
+          # Rows read into a DataFrame here, made a GeoDataFrame just before
+          # the 2.3 join.
+          elsewhere_any: ['GeoDataFrame\(', 'points_from_xy\(', 'from_features\(']
           points: 1
       # Reported only: the count depends on the day the API was queried.
       count_range: [10000, 40000]
@@ -239,6 +242,8 @@ rubric:
       requirements:
         - label: the best model predicts the test set
           any: ['\.predict\(']
+          # Predicted at the end of 2.4, to score the test set.
+          earlier_any: ['\.predict\(']
           points: 3
         - label: the log prediction is converted back to a sale price
           any: ['(?:np|numpy|math)\.exp(?:m1)?\(', '\bexp(?:m1)?\(', '(?:np|numpy)\.e\s*\*\*']
@@ -267,10 +272,14 @@ rubric:
       section: "2.6"
       requirements:
         - label: the test sales sliced from the joined sales by the test index
-          any: ['\.loc\[[^\n]*\.index', '\.index\b', '\.merge\(', '\.join\(', 'concat\(']
+          # Or the test frame from 2.5 (the whole frame was split, so it
+          # already carries geometry and tracts), narrowed to its columns.
+          any: ['\.loc\[[^\n]*\.index', '\.index\b', '\.merge\(', '\.join\(', 'concat\(', '\w+\s*\[\s*\[[^\]]*["'']geometry["'']']
           points: 4
         - label: a new column holding the percent error
           any: ['\[\s*["''][^"'']+["'']\s*\]\s*=(?!=)', '\.assign\(']
+          # Added to the test frame in 2.5, where the error was computed.
+          earlier_any: ['\[\s*["''][^"'']*(?i:err)[^"'']*["'']\s*\]\s*=(?!=)']
           points: 3
 
   - id: error_map
