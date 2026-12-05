@@ -315,6 +315,9 @@ rubric:
       requirements:
         - label: a True/False column marking sales in a Qualifying Census Tract
           any: ['isin\(\s*qct', 'in\s+qct\b', 'isin\(']
+          # The saved run grouping by a True/False column proves the column
+          # existed, even when the cell that made it was deleted afterwards.
+          shown_as_flag_groups: true
           points: 3
         - label: the median percent error grouped by that column
           all: ['groupby\(', 'median']

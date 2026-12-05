@@ -509,3 +509,27 @@ def test_zip_in_a_feature_list_counts_even_when_also_in_a_drop_list(tmp_path):
     forest = _grade_variant(tmp_path, edit)["random_forest"]
     assert forest.evidence["zip_features"] == ["zip_code"]
     assert forest.automatic_score == 28
+
+
+@pytest.mark.parametrize("shown", [
+    "   is_qct  count     median\n0   False   3336 -57.2\n1    True   3767 -49.9",
+    "is_qct\nFalse     8.31\nTrue     34.72\nName: percent_error, dtype: float64",
+])
+def test_a_qct_column_shown_in_the_saved_run_counts_without_its_code(tmp_path, shown):
+    """The cell that made the column was deleted; the saved grouping still shows it."""
+    def edit(nb):
+        cell = _replace(nb, 'test_sales["is_qct"] = test_sales["NAME10"].isin(qct)\n', "")
+        cell.outputs[0]["data"]["text/plain"] = shown
+
+    qct = _grade_variant(tmp_path, edit)["qct_comparison"]
+    assert qct.automatic_score == 6, qct.feedback
+    assert qct.confidence < 0.8
+    assert "not in the notebook" in qct.feedback
+
+
+def test_a_grouping_without_both_values_is_not_a_qct_column(tmp_path):
+    def edit(nb):
+        cell = _replace(nb, 'test_sales["is_qct"] = test_sales["NAME10"].isin(qct)\n', "")
+        cell.outputs[0]["data"]["text/plain"] = "is_qct\nFalse     12.40\nName: percent_error, dtype: float64"
+
+    assert _grade_variant(tmp_path, edit)["qct_comparison"].automatic_score == 3

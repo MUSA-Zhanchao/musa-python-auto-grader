@@ -448,6 +448,7 @@ class HW6Grader(HW5Grader):
         config = item.config
         result = self.section_steps(ctx, item)
         cells, _ = self.section_cells(ctx, str(config.get("section", "2.9")))
+        result = self._credit_shown_flag(ctx, item, result, cells)
         text = self.code(ctx).text(cells)
         saved = self._saved_text(ctx, cells)
         if saved:
@@ -462,3 +463,62 @@ class HW6Grader(HW5Grader):
                 "marked as in a QCT."
             )
         return result
+
+    def _credit_shown_flag(
+        self, ctx: GradingContext, item: RubricItem, result: RubricItemResult,
+        cells: list[CodeCell],
+    ) -> RubricItemResult:
+        """Credit the True/False column when the saved run grouped by one.
+
+        A table whose column (or index) holds both ``False`` and ``True`` is the
+        column at work. The code that made it may be missing — a cell deleted
+        after it ran — so the points are given but a person is asked to look.
+        """
+        requirements = item.config.get("requirements") or []
+        flagged = {
+            str(r.get("label")): float(r.get("points", 0))
+            for r in requirements if r.get("shown_as_flag_groups")
+        }
+        missing = list(result.evidence.get("requirements_missing") or [])
+        restore = [label for label in missing if label in flagged]
+        if not restore:
+            return result
+        column = self._flag_groups_shown(ctx, cells)
+        if column is None:
+            return result
+        evidence = dict(result.evidence)
+        evidence["requirements_missing"] = [m for m in missing if m not in restore]
+        evidence["requirements_met"] = list(evidence.get("requirements_met") or []) + restore
+        evidence["flag_column_shown"] = column or "(index)"
+        deductions = [
+            (float(r.get("points", 0)), str(r.get("label")))
+            for r in requirements if str(r.get("label")) in evidence["requirements_missing"]
+        ]
+        note = (
+            f"The saved run groups the test sales by a True/False column "
+            f"(`{column or 'index'}`), so the QCT column existed, but the code that "
+            "creates it is not in the notebook; please check."
+        )
+        return self.scored(
+            item, deductions, evidence, min(result.confidence, DOUBT_CONFIDENCE),
+            "Both parts of step 2.9 are shown in the saved run.", [note],
+        )
+
+    def _flag_groups_shown(self, ctx: GradingContext, cells: list[CodeCell]) -> str | None:
+        """The name of a shown column holding both False and True, "" for the index."""
+        for cell in cells:
+            answer = self.answer_cell(ctx, cell.number)
+            if answer is None or answer.errored:
+                continue
+            for table in answer.tables:
+                for name, values in table.items():
+                    if {"False", "True"} <= {str(v).strip() for v in values}:
+                        return name
+            # Printed as text: a Series ("is_qct\nFalse    8.3\nTrue ...") or a
+            # frame with its row number first ("0   False   3336 ...").
+            lines = (answer.text or "").splitlines()
+            leading = {token for line in lines for token in line.split()[:2]}
+            if {"False", "True"} <= leading:
+                header = lines[0].split() if lines else []
+                return header[0] if header else ""
+        return None
