@@ -9,7 +9,7 @@ nbclient==0.11.0
 ipykernel==7.4.0
 
 # Assignments 1 and 2
-pandas==3.1.1
+pandas==3.1.2
 numpy==2.5.5
 matplotlib==3.11.2
 seaborn==0.13.2
@@ -36,7 +36,7 @@ rasterstats==0.21.0
 hvplot==0.13.0
 holoviews==1.23.2
 bokeh==3.10.2
-panel==1.11.1
+panel==1.11.2
 geoviews==1.16.0
 cartopy==0.26.0
 mapclassify==2.11.0
