@@ -52,6 +52,14 @@ PRINTED_ANSWER_RE = re.compile(
 )
 
 
+# A comment block that answers 1.6 rather than describing the code: it names a
+# relationship and says which way it goes.
+COMMENT_FINDING_RE = re.compile(
+    r"(?i)\b(?:positive|negative|weak|strong|moderate|no clear|little|increas|decreas|"
+    r"higher|lower|rises?|falls?)\w*"
+)
+
+
 def _normalise(text: str) -> str:
     return " ".join((text or "").split())
 
@@ -455,6 +463,14 @@ class HW5Grader(HW4Grader):
         ]
         if not written:
             written = self._printed_answer(ctx, cells, min_words)
+        comment_note = ""
+        if not written:
+            written = self._comment_answer(cells, min_words)
+            if written:
+                comment_note = (
+                    "The answer to the question is written as a code comment in the "
+                    "plot cell rather than in a markdown cell."
+                )
         if not written:
             deductions.append((float(config.get("answer_points", 2)),
                                "a written answer on whether ratings and income are correlated"))
@@ -476,6 +492,8 @@ class HW5Grader(HW4Grader):
         renumbered = self._renumber_note(ctx, section)
         if renumbered:
             notes.append(renumbered)
+        if comment_note:
+            notes.append(comment_note)
         return self.scored(
             item, deductions, evidence, confidence,
             f"The line plot of income by stars is drawn in code cell "
@@ -552,6 +570,30 @@ class HW5Grader(HW4Grader):
             joined = " ".join(prose)
             if prose and len(joined.split()) >= min_words:
                 found.append(joined)
+        return found
+
+    def _comment_answer(self, cells: list[CodeCell], min_words: int) -> list[str]:
+        """The answer when it was typed as ``#`` comments in a 1.6 code cell.
+
+        Comments are stripped from the code the rest of the grader reads, so
+        they are read here from the raw source, a block of consecutive comment
+        lines at a time. A block counts only when it reads as a finding — it
+        names the relationship and its direction — so a comment that describes
+        the plotting code does not pass for an answer.
+        """
+        found: list[str] = []
+        for cell in cells:
+            block: list[str] = []
+            for line in (cell.source or "").splitlines() + [""]:
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    block.append(stripped.lstrip("#").strip())
+                    continue
+                text = " ".join(part for part in block if part)
+                block = []
+                if (len(text.split()) >= min_words and PRINTED_ANSWER_RE.search(text)
+                        and COMMENT_FINDING_RE.search(text)):
+                    found.append(text)
         return found
 
     def _income_columns(self, ctx: GradingContext, config: dict[str, Any]) -> set[str]:

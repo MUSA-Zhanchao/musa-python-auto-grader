@@ -458,3 +458,82 @@ def test_a_truncated_notebook_is_named_not_graded_as_empty(tmp_path):
     assert result.total_score == 0
     assert result.needs_review
     assert all("truncated or corrupt" in item.feedback for item in result.items)
+
+
+# ---------------------------------------------------------------------------
+# Calibration, Dec 2026: the 1.1 query under the 1.2 heading, and an answer
+# typed as comments
+# ---------------------------------------------------------------------------
+
+IMPORTS_1_1 = "import cenpy\nimport pandas as pd\n\n"
+
+
+def _move_query_to_1_2(nb):
+    query = _code_cell(nb, "APIConnection")
+    body = query.source.replace(IMPORTS_1_1, "")
+    query.source = IMPORTS_1_1.strip()
+    query.outputs = []
+    tracts = _code_cell(nb, "pygris.tracts(")
+    tracts.source = body + "\n\n" + tracts.source
+
+
+def test_the_1_1_query_written_under_the_1_2_heading_counts(tmp_path):
+    income = _grade_variant(tmp_path, _move_query_to_1_2)["census_income"]
+    assert income.automatic_score == 20, income.feedback
+    assert "Found outside the 1.1 cells" in income.feedback
+
+
+def test_pygris_code_elsewhere_does_not_pass_for_the_1_1_query(tmp_path):
+    """`pygris.tracts(county=..., year=2021)` names a county, tracts and 2021."""
+    def edit(nb):
+        query = _code_cell(nb, "APIConnection")
+        query.source = ""
+        query.outputs = []
+
+    income = _grade_variant(tmp_path, edit)["census_income"]
+    missing = income.evidence["requirements_missing"]
+    assert "the 2021 ACS 5-year data set is used" in missing
+    assert "income is requested by tract for a county" in missing
+    assert "the Census API is queried (cenpy, or the API directly)" in missing
+
+
+def test_a_rename_split_over_lines_in_another_cell_counts(tmp_path):
+    def edit(nb):
+        _replace(nb, GOOD_RENAME, "")
+        _replace(nb, "tracts.head()",
+                 'tracts = tracts.rename(\n    columns={"B19013_001E": "median_income"}\n)\n'
+                 "tracts.head()")
+
+    income = _grade_variant(tmp_path, edit)["census_income"]
+    assert income.automatic_score == 20, income.feedback
+
+
+def _comment_in_plot(nb, comment):
+    nb.cells.pop()  # the markdown answer cell
+    plot = _code_cell(nb, "sns.lineplot")
+    plot.source += "\n\n" + comment
+
+
+def test_an_answer_written_as_comments_in_the_plot_cell_counts(tmp_path):
+    def edit(nb):
+        _comment_in_plot(nb, (
+            "## There is a generally positive relationship between neighborhood income\n"
+            "#  and restaurant star ratings: higher-rated restaurants sit in richer tracts,\n"
+            "#  though the trend tapers off at 5 stars."
+        ))
+
+    plot = _grade_variant(tmp_path, edit)["stars_income_plot"]
+    assert plot.automatic_score == 15, plot.feedback
+    assert "code comment" in plot.feedback
+
+
+def test_a_comment_describing_the_code_is_not_an_answer(tmp_path):
+    def edit(nb):
+        _comment_in_plot(nb, (
+            "# Plot the average median household income for each star rating\n"
+            "# with seaborn's lineplot, which draws a 95% interval around each mean."
+        ))
+
+    plot = _grade_variant(tmp_path, edit)["stars_income_plot"]
+    assert plot.automatic_score == 13
+    assert "written answer" in plot.feedback
