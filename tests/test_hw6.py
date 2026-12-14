@@ -509,3 +509,28 @@ def test_zip_in_a_feature_list_counts_even_when_also_in_a_drop_list(tmp_path):
     forest = _grade_variant(tmp_path, edit)["random_forest"]
     assert forest.evidence["zip_features"] == ["zip_code"]
     assert forest.automatic_score == 28
+
+
+def test_an_abs_column_beside_a_signed_one_that_2_6_stores_is_not_a_deduction(tmp_path):
+    """Seen in a real run: `abs_pct_error` added beside `pct_error`, 2.6 stores the signed one."""
+    def edit(nb):
+        _replace(nb, "percent_error = (predicted - actual) / actual * 100\n",
+                 "results = pd.DataFrame({'actual': actual, 'predicted': predicted})\n"
+                 'results["pct_error"] = (results["predicted"] - results["actual"]) / results["actual"] * 100\n'
+                 'results["abs_pct_error"] = results["pct_error"].abs()\n'
+                 'percent_error = results["pct_error"]\n')
+
+    error = _grade_variant(tmp_path, edit)["percent_error"]
+    assert error.automatic_score == 10, error.feedback
+
+
+def test_storing_the_abs_column_in_2_6_is_still_a_deduction(tmp_path):
+    def edit(nb):
+        _replace(nb, "percent_error = (predicted - actual) / actual * 100\n",
+                 "results = pd.DataFrame({'actual': actual, 'predicted': predicted})\n"
+                 'results["pct_error"] = (results["predicted"] - results["actual"]) / results["actual"] * 100\n'
+                 'results["abs_pct_error"] = results["pct_error"].abs()\n'
+                 'percent_error = results["abs_pct_error"]\n')
+
+    error = _grade_variant(tmp_path, edit)["percent_error"]
+    assert error.automatic_score == 8, error.feedback

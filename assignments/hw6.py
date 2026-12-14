@@ -359,11 +359,15 @@ class HW6Grader(HW5Grader):
         """Lines that store the absolute value of a signed percent error.
 
         Names carrying the signed error are followed through plain assignments
-        (``test_sales["error"] = percent_error``); a later assignment that takes
-        ``abs`` of one of them, without summarising it, is the mistake.
+        (``test_sales["error"] = percent_error``). Taking ``abs`` of one, without
+        summarising it, is the mistake only if it is what is kept: overwriting
+        the signed name, or no signed error stored in a column after it. An
+        ``abs_pct_error`` column beside a signed one that 2.6 then stores is a
+        report, not a replacement.
         """
         signed: list[str] = []
         found: list[str] = []
+        stored_after = False
         for line in text.splitlines():
             match = ASSIGN_RE.match(line)
             if not match:
@@ -376,10 +380,20 @@ class HW6Grader(HW5Grader):
                 continue
             if absolute.search(value) and uses and not computes:
                 found.append(line.strip())
-            elif (computes and not absolute.search(value)) or (uses and not absolute.search(value)):
+                stored_after = False
+                if target in signed:
+                    # Overwritten in place: the name no longer holds the sign.
+                    signed.remove(target)
+                    found[-1] += "  # overwrites the signed error"
+            elif (computes or uses) and not absolute.search(value):
                 if target not in signed:
                     signed.append(target)
-        return found
+                if "[" in target and found:
+                    stored_after = True
+        in_place = [line for line in found if line.endswith("# overwrites the signed error")]
+        if in_place:
+            return [line.replace("  # overwrites the signed error", "") for line in in_place]
+        return [] if stored_after else found
 
     # =====================================================================
     # 2.8 — the map
